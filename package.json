@@ -1,0 +1,38 @@
+{
+  "name": "local-first-inference-arbiter",
+  "version": "0.1.0",
+  "description": "A local-first control plane that selects the least costly sufficient execution path before escalating to an LLM.",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "src",
+    "index.d.ts",
+    "README.md",
+    "ARCHITECTURE.md",
+    "PROVENANCE.json",
+    "NOTICE.md",
+    "COPYRIGHT.md"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "example": "node examples/timer.mjs",
+    "provenance:verify": "node scripts/verify-provenance.mjs",
+    "verify": "npm run provenance:verify && npm test && npm run example"
+  },
+  "provenance": {
+    "project_uuid": "c2c09b18-964c-4cbc-af36-10fe664afb33",
+    "marker_id": "LFIA-PACKAGE-03",
+    "marker_digest": "b2d7f1032adf5adb59b07ee1f3a5b5d43d90b05d91342484b2c5800a3991b4ac"
+  }
+}

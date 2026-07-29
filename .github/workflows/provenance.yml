@@ -1,0 +1,53 @@
+name: Create provenance attestation
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  attest-source:
+    name: Verify and attest repository archive
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the recorded revision
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify package
+        run: npm run verify
+
+      - name: Create an exact archive and checksum
+        shell: bash
+        run: |
+          mkdir -p provenance-release
+          short_sha="${GITHUB_SHA:0:12}"
+          archive="local-first-inference-arbiter-${short_sha}.zip"
+          git archive --format=zip --output="provenance-release/${archive}" HEAD
+          (
+            cd provenance-release
+            sha256sum "${archive}" > SHA256SUMS.txt
+          )
+
+      - name: Create GitHub provenance attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: provenance-release/*.zip
+
+      - name: Preserve the archive and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-first-inference-arbiter-provenance
+          path: provenance-release/
+          if-no-files-found: error
