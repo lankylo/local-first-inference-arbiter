@@ -52,16 +52,35 @@ The ranking is controlled by the package rather than caller array order.
 Policy is evaluated before a strategy runs. This makes privacy and budget
 constraints preventive rather than advisory. A route can be skipped because:
 
-- networking is disabled;
-- the request is marked local-only;
+- networking is disabled and the route runs in the cloud or uses the network;
+- the request is marked local-only and the route runs in the cloud or uses the
+  network;
 - its estimated cloud tokens exceed budget; or
-- the request contains a data class denied from cloud processing.
+- the request contains a data class denied from cloud processing and the route
+  runs in the cloud or uses the network.
+
+Strategy declarations are validated before any request runs. Each kind has one
+permitted execution location, and cloud routes always count as networked, so a
+route cannot be ranked or treated as local while running remotely.
+
+### Candidate validation
+
+A candidate must name a registered capability, carry a finite confidence from 0
+to 1 that meets the route threshold, and supply JSON-compatible arguments that
+pass the capability's optional `validateArguments`. The accepted arguments are
+deep-frozen; the same object is digested into the receipt and passed to the
+capability.
 
 ### Effect confirmation
 
 The selected capability is checked separately from intent confidence. By
 default, external communication, financial, and physical-world effects require
-confirmation. A confident intent is not equivalent to authority to act.
+confirmation, and a capability cannot opt out of them. Effects that are missing
+or not listed in `autoApprovedEffects` also require confirmation. A confident
+intent is not equivalent to authority to act.
+
+Approval is a single-use token bound to the capability and an arguments digest.
+It does not carry over to a different action chosen on a later run.
 
 ### Decision receipt
 
@@ -77,10 +96,15 @@ hardware-backed key and bind that key to the trusted application build.
 - `selected`: a capability passed policy and confidence checks.
 - `confirmation-required`: a capability was selected but execution was withheld.
 - `policy-blocked`: at least one possible route was forbidden by policy.
-- `unresolved`: all eligible routes abstained, failed, or fell below confidence.
+- `unresolved`: all eligible routes abstained, failed, timed out, or were
+  rejected.
 
 Strategy failures do not automatically remove privacy constraints or jump to an
 otherwise forbidden cloud route.
+
+The decision receipt is created before a capability executes. If execution
+throws, `CapabilityExecutionError` carries that receipt, so a side effect is
+never left without a record of the decision behind it.
 
 ## Deliberate omissions
 

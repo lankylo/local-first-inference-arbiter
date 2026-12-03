@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
 
+function isPlainObject(value) {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 /**
  * Produce stable JSON for hashing. Objects are sorted by key; array order is
- * retained. Only JSON-compatible values are accepted.
+ * retained. Only JSON-compatible values are accepted: class instances such as
+ * Date or Map are rejected rather than silently hashed as "{}".
  */
 export function canonicalize(value) {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
@@ -17,17 +23,12 @@ export function canonicalize(value) {
   }
 
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalize(item)).join(",")}]`;
+    // Array.from turns holes into undefined, which is then rejected.
+    return `[${Array.from(value, (item) => canonicalize(item)).join(",")}]`;
   }
 
-  if (typeof value === "object") {
+  if (typeof value === "object" && isPlainObject(value)) {
     const entries = Object.entries(value);
-    for (const [, item] of entries) {
-      if (item === undefined || typeof item === "function" || typeof item === "symbol") {
-        throw new TypeError("Canonical JSON accepts JSON-compatible values only.");
-      }
-    }
-
     return `{${entries
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .map(([key, item]) => `${JSON.stringify(key)}:${canonicalize(item)}`)
@@ -40,4 +41,15 @@ export function canonicalize(value) {
 export function sha256(value) {
   const input = typeof value === "string" ? value : canonicalize(value);
   return createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+// For acyclic JSON values only.
+export function deepFreeze(value) {
+  if (value !== null && typeof value === "object") {
+    Object.freeze(value);
+    for (const item of Object.values(value)) {
+      deepFreeze(item);
+    }
+  }
+  return value;
 }

@@ -1,7 +1,41 @@
-import { randomUUID } from "node:crypto";
-import { canonicalize, sha256 } from "./canonical.js";
+import { createHmac, randomUUID } from "node:crypto";
+import { canonicalize, deepFreeze, sha256 } from "./canonical.js";
 
-function decisionView(decision) {
+export const RECEIPT_SCHEMA_VERSION = "1.1";
+
+const MIN_DIGEST_KEY_BYTES = 32;
+
+export function assertDigestKey(digestKey) {
+  if (digestKey === undefined) {
+    return;
+  }
+  const length =
+    typeof digestKey === "string"
+      ? Buffer.byteLength(digestKey, "utf8")
+      : digestKey instanceof Uint8Array
+        ? digestKey.byteLength
+        : -1;
+  if (length < MIN_DIGEST_KEY_BYTES) {
+    throw new TypeError(
+      `digestKey must be a string or Uint8Array of at least ${MIN_DIGEST_KEY_BYTES} bytes.`
+    );
+  }
+}
+
+/**
+ * Digest a request input or argument object for a receipt. With a digest key
+ * the digest is an HMAC, so short or predictable values cannot be recovered
+ * by guessing without the key.
+ */
+export function digestValue(value, digestKey) {
+  const input = typeof value === "string" ? value : canonicalize(value);
+  if (digestKey === undefined) {
+    return `sha256:${sha256(input)}`;
+  }
+  return `hmac-sha256:${createHmac("sha256", digestKey).update(input, "utf8").digest("hex")}`;
+}
+
+function decisionView(decision, digestKey, confirmation) {
   if (!decision) {
     return null;
   }
@@ -9,10 +43,11 @@ function decisionView(decision) {
   return {
     capabilityId: decision.capabilityId,
     confidence: decision.confidence,
-    estimatedCost: decision.estimatedCost,
-    argumentsDigest: `sha256:${sha256(decision.arguments ?? {})}`,
+    estimatedCost: { ...decision.estimatedCost },
+    argumentsDigest: digestValue(decision.arguments ?? {}, digestKey),
     strategyId: decision.strategyId,
-    strategyKind: decision.strategyKind
+    strategyKind: decision.strategyKind,
+    confirmation: confirmation ?? "not-required"
   };
 }
 
@@ -31,25 +66,29 @@ export function createDecisionReceipt({
   trace,
   previousReceiptDigest = null,
   timestamp = new Date().toISOString(),
-  eventId = randomUUID()
+  eventId = randomUUID(),
+  digestKey,
+  confirmation
 }) {
+  assertDigestKey(digestKey);
+
   const body = {
-    schemaVersion: "1.0",
+    schemaVersion: RECEIPT_SCHEMA_VERSION,
     eventId,
     timestamp,
     request: {
-      inputDigest: `sha256:${sha256(request.input)}`,
+      inputDigest: digestValue(request.input, digestKey),
       inputStored: false,
       modality: request.modality ?? "text",
       privacy: request.privacy ?? "standard"
     },
     outcome,
-    decision: decisionView(decision),
+    decision: decisionView(decision, digestKey, confirmation),
     routeTrace: traceView(trace),
     previousReceiptDigest
   };
 
-  return Object.freeze({
+  return deepFreeze({
     ...body,
     receiptDigest: `sha256:${sha256(body)}`
   });
@@ -61,10 +100,19 @@ export function verifyDecisionReceipt(receipt) {
   }
 
   const { receiptDigest, ...body } = receipt;
-  return receiptDigest === `sha256:${sha256(body)}`;
+  try {
+    return receiptDigest === `sha256:${sha256(body)}`;
+  } catch {
+    return false;
+  }
 }
 
-export function verifyReceiptChain(receipts) {
+/**
+ * Verify that each receipt is intact and links to the one before it. To
+ * verify a segment that does not start at the beginning of a chain, pass the
+ * digest of the receipt that precedes the segment.
+ */
+export function verifyReceiptChain(receipts, { previousReceiptDigest = null } = {}) {
   if (!Array.isArray(receipts)) {
     return false;
   }
@@ -75,7 +123,7 @@ export function verifyReceiptChain(receipts) {
     }
 
     const expectedPrevious =
-      index === 0 ? null : receipts[index - 1].receiptDigest;
+      index === 0 ? previousReceiptDigest : receipts[index - 1].receiptDigest;
     return receipt.previousReceiptDigest === expectedPrevious;
   });
 }

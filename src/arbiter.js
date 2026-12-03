@@ -1,54 +1,151 @@
+import { randomUUID } from "node:crypto";
+
+import { canonicalize, deepFreeze } from "./canonical.js";
+import { CONFIRMATION_MODES, MODALITIES, PRIVACY_MODES } from "./constants.js";
 import {
   confidenceThreshold,
   evaluateStrategy,
   normalizePolicy,
   requiresConfirmation
 } from "./policy.js";
-import { createDecisionReceipt } from "./receipt.js";
+import { assertDigestKey, createDecisionReceipt, digestValue } from "./receipt.js";
+import { normalizeStrategy } from "./strategies.js";
 
-const KIND_RANK = Object.freeze({
-  deterministic: 0,
-  "conventional-ml": 1,
-  "local-small-model": 2,
-  "cloud-llm": 3
-});
+// Upper bound on outstanding confirmation tokens held in memory.
+const MAX_PENDING_CONFIRMATIONS = 256;
+
+/**
+ * Thrown when a selected capability's execute function fails. The receipt for
+ * the decision is created before execution, so it is attached here.
+ */
+export class CapabilityExecutionError extends Error {
+  constructor({ cause, decision, receipt }) {
+    super(`Capability ${decision.capabilityId} failed during execution.`, { cause });
+    this.name = "CapabilityExecutionError";
+    this.decision = decision;
+    this.receipt = receipt;
+  }
+}
+
+class StrategyTimeoutError extends Error {
+  constructor(strategyId, timeoutMs) {
+    super(`Strategy ${strategyId} did not resolve within ${timeoutMs} ms.`);
+    this.name = "StrategyTimeoutError";
+  }
+}
 
 function validateRequest(request) {
   if (!request || typeof request.input !== "string" || request.input.trim() === "") {
     throw new TypeError("A request requires a non-empty string input.");
   }
-}
 
-function validateStrategy(strategy) {
-  if (
-    !strategy?.id ||
-    !(strategy.kind in KIND_RANK) ||
-    (strategy.execution !== "on-device" && strategy.execution !== "cloud") ||
-    typeof strategy.resolve !== "function"
-  ) {
-    throw new TypeError(
-      "Each strategy requires an id, supported kind, execution location, and resolve function."
-    );
+  // Fail closed: an unknown privacy mode (for example "local_only") must not
+  // silently fall back to "standard".
+  if (request.privacy !== undefined && !PRIVACY_MODES.includes(request.privacy)) {
+    throw new TypeError(`Request privacy must be one of: ${PRIVACY_MODES.join(", ")}.`);
+  }
+
+  if (request.modality !== undefined && !MODALITIES.includes(request.modality)) {
+    throw new TypeError(`Request modality must be one of: ${MODALITIES.join(", ")}.`);
   }
 
   if (
-    strategy.kind === "cloud-llm" &&
-    !Number.isFinite(strategy.estimatedCloudTokens)
+    request.dataClasses !== undefined &&
+    (!Array.isArray(request.dataClasses) ||
+      request.dataClasses.some((item) => typeof item !== "string"))
   ) {
-    throw new TypeError("Cloud strategies require an estimatedCloudTokens value.");
+    throw new TypeError("Request dataClasses must be an array of strings.");
+  }
+}
+
+function validateCapability(capability) {
+  if (!capability || typeof capability.id !== "string" || capability.id === "") {
+    throw new TypeError("Each capability requires a non-empty string id.");
+  }
+  if (typeof capability.execute !== "function") {
+    throw new TypeError(`Capability ${capability.id} requires an execute function.`);
+  }
+  if (
+    capability.confirmation !== undefined &&
+    !CONFIRMATION_MODES.includes(capability.confirmation)
+  ) {
+    throw new TypeError(
+      `Capability ${capability.id} confirmation must be one of: ${CONFIRMATION_MODES.join(", ")}.`
+    );
+  }
+  if (capability.effect !== undefined && typeof capability.effect !== "string") {
+    throw new TypeError(`Capability ${capability.id} effect must be a string.`);
+  }
+  if (
+    capability.validateArguments !== undefined &&
+    typeof capability.validateArguments !== "function"
+  ) {
+    throw new TypeError(`Capability ${capability.id} validateArguments must be a function.`);
   }
 }
 
 function estimatedCost(strategy) {
   return {
-    cloudTokens: strategy.estimatedCloudTokens ?? 0,
-    energy: strategy.estimatedEnergy ?? "unknown",
-    network: Boolean(strategy.network)
+    cloudTokens: strategy.estimatedCloudTokens,
+    energy: strategy.estimatedEnergy,
+    network: strategy.network
   };
 }
 
+/**
+ * Copy candidate arguments into a frozen, JSON-only value. The copy is exactly
+ * what is hashed into the receipt and what the capability receives, so a
+ * capability cannot change the arguments after they are recorded.
+ */
+function freezeArguments(arguments_) {
+  const value = arguments_ ?? {};
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("Candidate arguments must be an object.");
+  }
+  return deepFreeze(JSON.parse(canonicalize(value)));
+}
+
+async function resolveStrategy(strategy, input, timeoutMs) {
+  const controller = new AbortController();
+  const call = Promise.resolve().then(() =>
+    strategy.resolve({ ...input, signal: controller.signal })
+  );
+
+  if (timeoutMs === undefined) {
+    return call;
+  }
+
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new StrategyTimeoutError(strategy.id, timeoutMs));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([call, timeout]);
+  } finally {
+    clearTimeout(timer);
+    // A strategy that settles after its timeout is ignored.
+    call.catch(() => {});
+  }
+}
+
 export class InferenceArbiter {
-  constructor({ capabilities, strategies, policy, clock, idFactory } = {}) {
+  #pendingConfirmations = new Map();
+  #digestKey;
+
+  constructor({
+    capabilities,
+    strategies,
+    policy,
+    clock,
+    idFactory,
+    digestKey,
+    strategyTimeoutMs,
+    onStrategyError
+  } = {}) {
     if (!Array.isArray(capabilities) || capabilities.length === 0) {
       throw new TypeError("At least one capability is required.");
     }
@@ -59,25 +156,43 @@ export class InferenceArbiter {
 
     this.capabilities = new Map();
     for (const capability of capabilities) {
-      if (!capability?.id || typeof capability.execute !== "function") {
-        throw new TypeError("Each capability requires an id and execute function.");
-      }
+      validateCapability(capability);
       if (this.capabilities.has(capability.id)) {
         throw new TypeError(`Duplicate capability id: ${capability.id}`);
       }
       this.capabilities.set(capability.id, Object.freeze({ ...capability }));
     }
 
-    for (const strategy of strategies) {
-      validateStrategy(strategy);
-    }
+    const strategyIds = new Set();
+    // Keep the caller's object for resolve() so `this` inside it still works.
+    this.strategies = strategies
+      .map((strategy) => {
+        const metadata = normalizeStrategy(strategy);
+        if (strategyIds.has(metadata.id)) {
+          throw new TypeError(`Duplicate strategy id: ${metadata.id}`);
+        }
+        strategyIds.add(metadata.id);
+        return { metadata, implementation: strategy };
+      })
+      .sort((left, right) => left.metadata.rank - right.metadata.rank);
 
-    this.strategies = [...strategies].sort(
-      (left, right) => KIND_RANK[left.kind] - KIND_RANK[right.kind]
-    );
+    if (
+      strategyTimeoutMs !== undefined &&
+      (!Number.isFinite(strategyTimeoutMs) || strategyTimeoutMs <= 0)
+    ) {
+      throw new TypeError("strategyTimeoutMs must be a positive number.");
+    }
+    if (onStrategyError !== undefined && typeof onStrategyError !== "function") {
+      throw new TypeError("onStrategyError must be a function.");
+    }
+    assertDigestKey(digestKey);
+
     this.policy = normalizePolicy(policy);
     this.clock = clock ?? (() => new Date().toISOString());
     this.idFactory = idFactory;
+    this.strategyTimeoutMs = strategyTimeoutMs;
+    this.onStrategyError = onStrategyError;
+    this.#digestKey = digestKey;
   }
 
   async run(request, options = {}) {
@@ -89,9 +204,36 @@ export class InferenceArbiter {
     }
 
     const context = options.context ?? {};
-    const trace = [];
+    if (typeof context !== "object" || context === null) {
+      throw new TypeError("options.context must be an object.");
+    }
+    if ("confirmed" in context) {
+      throw new TypeError(
+        "context.confirmed is no longer supported. Pass the confirmationToken from a " +
+          "'confirmation-required' result as options.confirmationToken."
+      );
+    }
 
-    for (const strategy of this.strategies) {
+    const now = Date.parse(this.clock());
+    this.#prunePendingConfirmations(now);
+
+    // A presented token is single-use whether or not it matches.
+    const presented =
+      mode === "execute" && options.confirmationToken !== undefined
+        ? this.#takePendingConfirmation(options.confirmationToken)
+        : null;
+
+    const trace = [];
+    const capabilityMetadata = [...this.capabilities.values()].map(
+      ({ id, description, effect, confirmation }) => ({
+        id,
+        description,
+        effect,
+        confirmation
+      })
+    );
+
+    for (const { metadata: strategy, implementation } of this.strategies) {
       const eligibility = evaluateStrategy(this.policy, strategy, request);
       if (!eligibility.allowed) {
         trace.push({
@@ -104,19 +246,19 @@ export class InferenceArbiter {
 
       let candidate;
       try {
-        candidate = await strategy.resolve({
-          request,
-          context,
-          capabilities: [...this.capabilities.values()].map(
-            ({ execute: _execute, ...metadata }) => metadata
-          )
-        });
+        candidate = await resolveStrategy(
+          implementation,
+          { request, context, capabilities: capabilityMetadata },
+          strategy.timeoutMs ?? this.strategyTimeoutMs
+        );
       } catch (error) {
+        this.#reportStrategyError(error, strategy);
         trace.push({
           strategyId: strategy.id,
           status: "failed",
           // Adapter errors can contain user input. Keep receipts content-free.
-          reason: "strategy-failed"
+          reason:
+            error instanceof StrategyTimeoutError ? "strategy-timeout" : "strategy-failed"
         });
         continue;
       }
@@ -136,11 +278,17 @@ export class InferenceArbiter {
         continue;
       }
 
-      const threshold = confidenceThreshold(this.policy, strategy);
-      if (
-        typeof candidate.confidence !== "number" ||
-        candidate.confidence < threshold
-      ) {
+      const { confidence } = candidate;
+      if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+        trace.push({
+          strategyId: strategy.id,
+          status: "rejected",
+          reason: "invalid-confidence"
+        });
+        continue;
+      }
+
+      if (confidence < confidenceThreshold(this.policy, strategy)) {
         trace.push({
           strategyId: strategy.id,
           status: "rejected",
@@ -149,74 +297,166 @@ export class InferenceArbiter {
         continue;
       }
 
+      let arguments_;
+      try {
+        arguments_ = freezeArguments(candidate.arguments);
+        if (
+          capability.validateArguments &&
+          capability.validateArguments(arguments_) !== true
+        ) {
+          throw new TypeError("Arguments failed capability validation.");
+        }
+      } catch {
+        trace.push({
+          strategyId: strategy.id,
+          status: "rejected",
+          reason: "invalid-arguments"
+        });
+        continue;
+      }
+
       trace.push({ strategyId: strategy.id, status: "selected" });
-      const decision = {
+      const decision = Object.freeze({
         strategyId: strategy.id,
         strategyKind: strategy.kind,
         capabilityId: capability.id,
-        confidence: candidate.confidence,
-        arguments: candidate.arguments ?? {},
-        estimatedCost: estimatedCost(strategy)
-      };
+        confidence,
+        arguments: arguments_,
+        estimatedCost: Object.freeze(estimatedCost(strategy))
+      });
+      const argumentsDigest = digestValue(arguments_, this.#digestKey);
 
-      const confirmationRequired = requiresConfirmation(
-        this.policy,
-        capability,
-        context
-      );
-      const outcome = confirmationRequired ? "confirmation-required" : "selected";
+      let confirmation = "not-required";
+      let confirmationToken = null;
+      if (requiresConfirmation(this.policy, capability)) {
+        const matches =
+          presented !== null &&
+          presented.capabilityId === capability.id &&
+          presented.argumentsDigest === argumentsDigest;
+
+        if (matches) {
+          confirmation = "confirmed";
+        } else {
+          confirmation = "required";
+          confirmationToken = this.#issueConfirmation(
+            capability.id,
+            argumentsDigest,
+            now
+          );
+        }
+      }
+
+      const outcome = confirmation === "required" ? "confirmation-required" : "selected";
+
+      // Record the decision before anything happens in the world.
+      const receipt = this.#receipt({
+        request,
+        outcome,
+        decision,
+        trace,
+        confirmation,
+        previousReceiptDigest: options.previousReceiptDigest
+      });
+
       let execution = null;
-
-      if (mode === "execute" && !confirmationRequired) {
-        execution = await capability.execute(decision.arguments, context);
+      if (mode === "execute" && outcome === "selected") {
+        try {
+          execution = await capability.execute(arguments_, context);
+        } catch (error) {
+          throw new CapabilityExecutionError({ cause: error, decision, receipt });
+        }
       }
 
       return this.#result({
-        request,
         outcome,
         decision,
         execution,
         trace,
-        previousReceiptDigest: options.previousReceiptDigest
+        receipt,
+        confirmationToken
       });
     }
 
     const hadPolicySkip = trace.some((item) => item.status === "skipped");
+    const outcome = hadPolicySkip ? "policy-blocked" : "unresolved";
     return this.#result({
-      request,
-      outcome: hadPolicySkip ? "policy-blocked" : "unresolved",
+      outcome,
       decision: null,
       execution: null,
       trace,
-      previousReceiptDigest: options.previousReceiptDigest
+      receipt: this.#receipt({
+        request,
+        outcome,
+        decision: null,
+        trace,
+        previousReceiptDigest: options.previousReceiptDigest
+      }),
+      confirmationToken: null
     });
   }
 
-  #result({
-    request,
-    outcome,
-    decision,
-    execution,
-    trace,
-    previousReceiptDigest
-  }) {
-    const timestamp = this.clock();
-    const receipt = createDecisionReceipt({
+  #reportStrategyError(error, strategy) {
+    if (!this.onStrategyError) {
+      return;
+    }
+    try {
+      this.onStrategyError(error, { strategyId: strategy.id, kind: strategy.kind });
+    } catch {
+      // A logging hook must not change routing.
+    }
+  }
+
+  #issueConfirmation(capabilityId, argumentsDigest, now) {
+    while (this.#pendingConfirmations.size >= MAX_PENDING_CONFIRMATIONS) {
+      const oldest = this.#pendingConfirmations.keys().next().value;
+      this.#pendingConfirmations.delete(oldest);
+    }
+    const token = randomUUID();
+    this.#pendingConfirmations.set(token, {
+      capabilityId,
+      argumentsDigest,
+      expiresAt: now + this.policy.confirmationTtlMs
+    });
+    return token;
+  }
+
+  #takePendingConfirmation(token) {
+    const pending = this.#pendingConfirmations.get(token) ?? null;
+    this.#pendingConfirmations.delete(token);
+    return pending;
+  }
+
+  #prunePendingConfirmations(now) {
+    for (const [token, pending] of this.#pendingConfirmations) {
+      // An unreadable clock (NaN) expires every token.
+      if (!(now < pending.expiresAt)) {
+        this.#pendingConfirmations.delete(token);
+      }
+    }
+  }
+
+  #receipt({ request, outcome, decision, trace, confirmation, previousReceiptDigest }) {
+    return createDecisionReceipt({
       request,
       outcome,
       decision,
       trace,
+      confirmation,
       previousReceiptDigest: previousReceiptDigest ?? null,
-      timestamp,
+      timestamp: this.clock(),
+      digestKey: this.#digestKey,
       ...(this.idFactory ? { eventId: this.idFactory() } : {})
     });
+  }
 
+  #result({ outcome, decision, execution, trace, receipt, confirmationToken }) {
     return Object.freeze({
       outcome,
       decision,
       execution,
       trace: Object.freeze(trace.map((item) => Object.freeze({ ...item }))),
-      receipt
+      receipt,
+      confirmationToken
     });
   }
 }

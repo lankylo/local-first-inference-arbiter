@@ -6,52 +6,109 @@ export type StrategyKind =
 
 export type ExecutionLocation = "on-device" | "cloud";
 export type PrivacyMode = "standard" | "local-only";
+export type Modality = "text" | "voice";
+export type ConfirmationMode = "never" | "risk-based" | "always";
+
+/** Known effects keep editor completion; any other string is allowed. */
 export type Effect =
   | "read-only"
   | "device-state"
   | "external-communication"
   | "financial"
   | "physical-world"
-  | string;
+  | (string & {});
+
+export type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+export type JsonObject = { [key: string]: JsonValue };
 
 export interface ArbitrationRequest {
   input: string;
-  modality?: "text" | "voice";
+  modality?: Modality;
   privacy?: PrivacyMode;
   dataClasses?: string[];
 }
 
-export interface Capability<Arguments = Record<string, unknown>, Result = unknown> {
-  id: string;
-  description?: string;
-  effect?: Effect;
-  confirmation?: "never" | "risk-based" | "always";
-  execute(arguments_: Arguments, context: ArbitrationContext): Result | Promise<Result>;
-}
-
+/** Host-supplied context passed to strategies and capabilities. */
 export interface ArbitrationContext {
-  confirmed?: boolean;
   [key: string]: unknown;
 }
 
-export interface Candidate {
-  capabilityId: string;
-  confidence: number;
-  arguments?: Record<string, unknown>;
+export interface Capability<Arguments = JsonObject, Result = unknown> {
+  id: string;
+  description?: string;
+  /** A missing or unrecognised effect requires confirmation under "risk-based". */
+  effect?: Effect;
+  /** Defaults to "risk-based". */
+  confirmation?: ConfirmationMode;
+  /** Must return exactly `true` for the arguments to be accepted. */
+  validateArguments?(arguments_: Readonly<JsonObject>): boolean;
+  execute(arguments_: Readonly<Arguments>, context: ArbitrationContext): Result | Promise<Result>;
 }
 
-export interface Strategy {
+export type CapabilityMetadata = Pick<
+  Capability,
+  "id" | "description" | "effect" | "confirmation"
+>;
+
+export interface Candidate {
+  capabilityId: string;
+  /** A finite number between 0 and 1. */
+  confidence: number;
+  /** Must be JSON-compatible: plain objects, arrays, strings, finite numbers, booleans, null. */
+  arguments?: JsonObject;
+}
+
+export interface StrategyInput {
+  request: ArbitrationRequest;
+  context: ArbitrationContext;
+  capabilities: CapabilityMetadata[];
+  /** Aborted when the strategy's timeout elapses. */
+  signal: AbortSignal;
+}
+
+interface StrategyBase {
+  id: string;
+  estimatedEnergy?: string;
+  timeoutMs?: number;
+  resolve(input: StrategyInput): Candidate | null | Promise<Candidate | null>;
+}
+
+export interface OnDeviceStrategy extends StrategyBase {
+  kind: "deterministic" | "conventional-ml" | "local-small-model";
+  execution: "on-device";
+  network?: boolean;
+  estimatedCloudTokens?: 0;
+}
+
+export interface CloudStrategy extends StrategyBase {
+  kind: "cloud-llm";
+  execution: "cloud";
+  network?: true;
+  estimatedCloudTokens: number;
+}
+
+export type Strategy = OnDeviceStrategy | CloudStrategy;
+
+export type StrategyMetadata =
+  | Omit<OnDeviceStrategy, "resolve">
+  | Omit<CloudStrategy, "resolve">;
+
+export interface NormalizedStrategy {
   id: string;
   kind: StrategyKind;
   execution: ExecutionLocation;
   network: boolean;
   estimatedCloudTokens: number;
-  estimatedEnergy?: string;
-  resolve(input: {
-    request: ArbitrationRequest;
-    context: ArbitrationContext;
-    capabilities: Array<Omit<Capability, "execute">>;
-  }): Candidate | null | Promise<Candidate | null>;
+  estimatedEnergy: string;
+  timeoutMs: number | undefined;
+  rank: number;
 }
 
 export interface Policy {
@@ -59,7 +116,12 @@ export interface Policy {
   maxCloudTokens?: number;
   confidenceThresholds?: Partial<Record<StrategyKind, number>>;
   cloudDeniedDataClasses?: string[];
+  /** Effects that always require confirmation, even with confirmation "never". */
   confirmationEffects?: string[];
+  /** Effects that "risk-based" capabilities may run without confirmation. */
+  autoApprovedEffects?: string[];
+  /** How long a confirmation token stays valid. Defaults to 5 minutes. */
+  confirmationTtlMs?: number;
 }
 
 export interface Decision {
@@ -67,7 +129,7 @@ export interface Decision {
   strategyKind: StrategyKind;
   capabilityId: string;
   confidence: number;
-  arguments: Record<string, unknown>;
+  arguments: Readonly<JsonObject>;
   estimatedCost: {
     cloudTokens: number;
     energy: string;
@@ -75,17 +137,22 @@ export interface Decision {
   };
 }
 
+export type RouteStatus = "skipped" | "failed" | "abstained" | "rejected" | "selected";
+
 export interface RouteTraceEntry {
   strategyId: string;
-  status: "skipped" | "failed" | "abstained" | "rejected" | "selected";
+  status: RouteStatus;
   reason?: string;
 }
 
+export type ConfirmationState = "not-required" | "required" | "confirmed";
+
 export interface DecisionReceipt {
-  schemaVersion: "1.0";
+  schemaVersion: "1.1";
   eventId: string;
   timestamp: string;
   request: {
+    /** "sha256:<hex>", or "hmac-sha256:<hex>" when a digest key is configured. */
     inputDigest: string;
     inputStored: false;
     modality: string;
@@ -99,37 +166,64 @@ export interface DecisionReceipt {
     argumentsDigest: string;
     strategyId: string;
     strategyKind: StrategyKind;
+    confirmation: ConfirmationState;
   };
   routeTrace: RouteTraceEntry[];
   previousReceiptDigest: string | null;
   receiptDigest: string;
 }
 
+export type Outcome = "selected" | "confirmation-required" | "policy-blocked" | "unresolved";
+
 export interface ArbitrationResult<Result = unknown> {
-  outcome: "selected" | "confirmation-required" | "policy-blocked" | "unresolved";
+  outcome: Outcome;
   decision: Decision | null;
   execution: Result | null;
   trace: RouteTraceEntry[];
   receipt: DecisionReceipt;
+  /**
+   * Set when the outcome is "confirmation-required". Pass it back as
+   * `RunOptions.confirmationToken` once the user has approved this exact
+   * capability and arguments. Single-use, held in memory, and expires after
+   * `Policy.confirmationTtlMs`.
+   */
+  confirmationToken: string | null;
 }
 
 export interface ArbiterOptions {
-  capabilities: Capability[];
+  capabilities: Capability<any, any>[];
   strategies: Strategy[];
   policy?: Policy;
   clock?: () => string;
   idFactory?: () => string;
+  /** At least 32 bytes. Switches receipt input and argument digests to HMAC-SHA-256. */
+  digestKey?: string | Uint8Array;
+  /** Default timeout for every strategy; a strategy's own timeoutMs wins. */
+  strategyTimeoutMs?: number;
+  /** Receives strategy errors, which are kept out of receipts. Errors it throws are ignored. */
+  onStrategyError?: (error: unknown, strategy: { strategyId: string; kind: StrategyKind }) => void;
 }
 
 export interface RunOptions {
   mode?: "decide" | "execute";
   context?: ArbitrationContext;
   previousReceiptDigest?: string | null;
+  /** Only honoured in "execute" mode. Consumed whether or not it matches. */
+  confirmationToken?: string;
 }
 
 export class InferenceArbiter {
   constructor(options: ArbiterOptions);
-  run(request: ArbitrationRequest, options?: RunOptions): Promise<ArbitrationResult>;
+  run<Result = unknown>(
+    request: ArbitrationRequest,
+    options?: RunOptions
+  ): Promise<ArbitrationResult<Result>>;
+}
+
+export class CapabilityExecutionError extends Error {
+  name: "CapabilityExecutionError";
+  readonly decision: Decision;
+  readonly receipt: DecisionReceipt;
 }
 
 export function createInferenceArbiter(options: ArbiterOptions): InferenceArbiter;
@@ -140,18 +234,16 @@ export function createRegexStrategy(options: {
     capabilityId: string;
     pattern: RegExp;
     confidence?: number;
-    extract?: (
-      match: RegExpExecArray,
-      request: ArbitrationRequest
-    ) => Record<string, unknown>;
+    extract?: (match: RegExpExecArray, request: ArbitrationRequest) => JsonObject;
   }>;
-}): Strategy;
+}): OnDeviceStrategy;
 
-export function createDelegateStrategy(
-  metadata: Omit<Strategy, "resolve">,
+export function createDelegateStrategy<M extends StrategyMetadata>(
+  metadata: M,
   resolve: Strategy["resolve"]
-): Strategy;
+): M & { resolve: Strategy["resolve"] };
 
+export function normalizeStrategy(strategy: Strategy): NormalizedStrategy;
 export function canonicalize(value: unknown): string;
 export function sha256(value: unknown): string;
 export function normalizePolicy(policy?: Policy): Readonly<Required<Policy>>;
@@ -163,7 +255,12 @@ export function createDecisionReceipt(input: {
   previousReceiptDigest?: string | null;
   timestamp?: string;
   eventId?: string;
+  digestKey?: string | Uint8Array;
+  confirmation?: ConfirmationState;
 }): DecisionReceipt;
 export function verifyDecisionReceipt(receipt: DecisionReceipt): boolean;
-export function verifyReceiptChain(receipts: DecisionReceipt[]): boolean;
+export function verifyReceiptChain(
+  receipts: DecisionReceipt[],
+  options?: { previousReceiptDigest?: string | null }
+): boolean;
 export function canonicalReceipt(receipt: DecisionReceipt): string;

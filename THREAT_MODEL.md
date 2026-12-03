@@ -29,8 +29,16 @@ A SHA-256 receipt is a commitment, not an identity signature. It does not prove:
 - that an input cannot be guessed from its digest.
 
 Short, predictable requests such as “set a timer” can be dictionary-attacked.
-Deployments that retain receipts should use a keyed digest or per-device salt
-when input confidentiality against guessing is required.
+Deployments that retain receipts should configure the arbiter's `digestKey`,
+which turns request and argument digests into HMAC-SHA-256. The key must stay
+on the device; anyone holding it can test guesses again.
+
+## Confirmation tokens
+
+Confirmation tokens are random, single-use, short-lived, and held only in the
+memory of the arbiter that issued them. They are bearer values: the host
+application must return a token only after the user has approved the decision
+it was issued for. They are lost on restart, which forces a fresh confirmation.
 
 ## Stronger production attestation
 
