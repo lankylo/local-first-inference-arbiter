@@ -1,0 +1,51 @@
+# Changelog
+
+## 0.2.0
+
+Policy and confirmation now fail closed. Several changes are breaking.
+
+### Breaking
+
+- `context.confirmed` is rejected. Confirmation uses a single-use
+  `confirmationToken` returned by a `confirmation-required` result and passed
+  back as `RunOptions.confirmationToken`. The token is bound to the capability
+  and its arguments, so a model cannot change the action after approval.
+- Capabilities with a missing or unrecognised `effect` now require confirmation
+  under the default `risk-based` mode. Add effects to
+  `policy.autoApprovedEffects` to allow them.
+- `confirmation: "never"` no longer bypasses `policy.confirmationEffects`.
+- Strategy kind and execution location must agree, cloud strategies cannot
+  declare `network: false`, and on-device strategies cannot declare cloud
+  tokens.
+- Unknown request `privacy` or `modality` values, malformed `dataClasses`, and
+  malformed policy values throw `TypeError`.
+- Candidate arguments must be JSON-compatible objects; `Date` and other class
+  instances are rejected rather than hashed as `{}`.
+- Receipt `schemaVersion` is `"1.1"` and `decision.confirmation` records
+  whether confirmation was not required, required, or given.
+
+### Fixed
+
+- `local-only` requests, `allowNetwork: false`, and denied data classes now
+  also block on-device strategies that declare `network: true`.
+- A `NaN` or out-of-range confidence is rejected instead of crashing receipt
+  creation.
+- The receipt is created before a capability executes, and the capability
+  receives the same deep-frozen arguments that were digested.
+- Regex strategies without `extract` omit optional named groups that did not
+  match instead of passing `undefined`.
+
+### Added
+
+- `Capability.validateArguments`.
+- Strategy timeouts (`timeoutMs`, `strategyTimeoutMs`) and an `AbortSignal`
+  passed to `resolve`.
+- `onStrategyError` hook.
+- `CapabilityExecutionError`, which carries the receipt.
+- `digestKey` for HMAC-SHA-256 request and argument digests.
+- `verifyReceiptChain(segment, { previousReceiptDigest })` for chain segments.
+- `normalizeStrategy` export, `policy.autoApprovedEffects`, and
+  `policy.confirmationTtlMs`.
+- Tests for every policy, confirmation, validation, and receipt path; CI on
+  Node 20.11, 22, and 24; a type check of `index.d.ts`; SHA-pinned actions with
+  Dependabot updates.

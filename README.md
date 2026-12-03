@@ -57,6 +57,9 @@ Or run every check:
 npm run verify
 ```
 
+`npm run typecheck` checks `index.d.ts` against `tests/types-check.ts`. It
+downloads TypeScript through `npx` and runs in CI.
+
 ## Minimal use
 
 ```js
@@ -122,6 +125,78 @@ requirement, and estimated cloud-token use before they are eligible to run.
 The package sorts strategies by kind even if they are supplied in another
 order. A cloud model therefore cannot race or pre-empt a deterministic route.
 
+Contradictory declarations are rejected when the arbiter is built:
+
+- `deterministic`, `conventional-ml`, and `local-small-model` must run
+  `on-device`; `cloud-llm` must run in the `cloud`.
+- A cloud strategy always counts as using the network and cannot declare
+  `network: false`.
+- A cloud strategy must declare a finite `estimatedCloudTokens`; an on-device
+  strategy cannot declare any.
+
+A candidate is accepted only when:
+
+- `confidence` is a finite number from 0 to 1 and meets the route threshold;
+- `arguments` is a JSON-compatible object (no `undefined`, `NaN`, `Date`, or
+  other class instances); and
+- the capability's optional `validateArguments(arguments)` returns exactly
+  `true`.
+
+Otherwise the route is recorded as `rejected` and the next eligible route runs.
+The capability receives a deep-frozen copy of the arguments, identical to what
+the receipt digests.
+
+Each strategy receives an `AbortSignal`. Set `timeoutMs` on a strategy, or
+`strategyTimeoutMs` on the arbiter, so a hung model cannot block a request; a
+timed-out route is recorded as `failed` with reason `strategy-timeout`. Pass
+`onStrategyError` to log adapter errors, which are never written to receipts.
+
+## Policy defaults fail closed
+
+- A request `privacy`, `modality`, or `dataClasses` value that is not
+  recognised throws a `TypeError` rather than falling back to `standard`.
+- `local-only` requests and denied data classes block every route that runs in
+  the cloud **or** declares `network: true`, including on-device strategies.
+- `allowNetwork: false` blocks the same set of routes.
+
+## Confirmation
+
+Confirmation is decided per capability:
+
+| `confirmation` | Effect in `confirmationEffects` | Effect in `autoApprovedEffects` | Any other effect, or none |
+| --- | --- | --- | --- |
+| `always` | confirm | confirm | confirm |
+| `risk-based` (default) | confirm | run | confirm |
+| `never` | confirm | run | run |
+
+`confirmationEffects` (default: external communication, financial,
+physical-world) is a floor that `never` cannot lower. `autoApprovedEffects`
+defaults to `read-only` and `device-state`, so a misspelled effect asks first.
+
+A `confirmation-required` result carries a `confirmationToken`. After the user
+approves that specific action, run the request again in `execute` mode with the
+token:
+
+```js
+const pending = await arbiter.run(request, { mode: "execute" });
+if (pending.outcome === "confirmation-required" && (await askUser(pending.decision))) {
+  await arbiter.run(request, {
+    mode: "execute",
+    confirmationToken: pending.confirmationToken
+  });
+}
+```
+
+The token authorises only the same capability with the same arguments. If a
+model picks anything different on the second run, a new confirmation is
+required. Tokens are single-use, held in the arbiter's memory, expire after
+`policy.confirmationTtlMs` (default five minutes), and are never written to
+receipts. `context.confirmed` is no longer accepted.
+
+If a capability's `execute` throws, the arbiter throws a
+`CapabilityExecutionError` whose `receipt` records the decision; the receipt is
+always created before anything executes.
+
 ## Decision receipts
 
 Every result includes a receipt with:
@@ -130,8 +205,17 @@ Every result includes a receipt with:
 - a digest of extracted arguments rather than the raw arguments;
 - the selected strategy, capability, confidence, and declared cost;
 - skipped, rejected, and abstaining routes;
+- whether confirmation was not required, required, or given;
 - an optional link to the previous receipt; and
 - a digest covering the complete receipt body.
+
+Short requests such as "set a timer for 1 minute" can be recovered from a plain
+SHA-256 digest by guessing. Pass a `digestKey` of at least 32 bytes to the
+arbiter to make request and argument digests HMAC-SHA-256 instead.
+
+`verifyReceiptChain(receipts)` checks a chain from its first receipt. To check
+a later segment, pass the digest of the receipt before it:
+`verifyReceiptChain(segment, { previousReceiptDigest })`.
 
 Receipts prove internal consistency and support tamper detection. They do not
 prove that a device honestly executed the declared code. Production deployments

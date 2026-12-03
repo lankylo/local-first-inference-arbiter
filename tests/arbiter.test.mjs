@@ -2,43 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CapabilityExecutionError,
   createDelegateStrategy,
   createInferenceArbiter,
-  createRegexStrategy,
-  verifyDecisionReceipt,
-  verifyReceiptChain
+  verifyDecisionReceipt
 } from "../src/index.js";
-
-const fixedClock = () => "2026-07-29T08:00:00.000Z";
-let nextId = 0;
-const fixedId = () => `event-${++nextId}`;
-
-function timerCapability(executions) {
-  return {
-    id: "device.timer.set",
-    effect: "device-state",
-    confirmation: "never",
-    async execute(arguments_) {
-      executions.push(arguments_);
-      return { accepted: true };
-    }
-  };
-}
-
-function timerGrammar() {
-  return createRegexStrategy({
-    id: "timer-grammar",
-    rules: [
-      {
-        capabilityId: "device.timer.set",
-        pattern: /^set (?:a )?timer for (?<minutes>\d+) minutes?$/i,
-        extract: (match) => ({
-          durationSeconds: Number(match.groups.minutes) * 60
-        })
-      }
-    ]
-  });
-}
+import {
+  cloudSpy,
+  fixedClock,
+  idSequence,
+  localModelSpy,
+  timerCapability,
+  timerGrammar
+} from "./helpers.mjs";
 
 test("executes a locally satisfiable timer request with zero cloud tokens", async () => {
   const executions = [];
@@ -47,15 +23,11 @@ test("executes a locally satisfiable timer request with zero cloud tokens", asyn
     strategies: [timerGrammar()],
     policy: { allowNetwork: false, maxCloudTokens: 0 },
     clock: fixedClock,
-    idFactory: fixedId
+    idFactory: idSequence()
   });
 
   const result = await arbiter.run(
-    {
-      input: "set a timer for 10 minutes",
-      modality: "voice",
-      privacy: "local-only"
-    },
+    { input: "set a timer for 10 minutes", modality: "voice", privacy: "local-only" },
     { mode: "execute" }
   );
 
@@ -69,142 +41,309 @@ test("executes a locally satisfiable timer request with zero cloud tokens", asyn
   });
   assert.deepEqual(executions, [{ durationSeconds: 600 }]);
   assert.equal(result.receipt.request.inputStored, false);
-  assert.equal(
-    JSON.stringify(result.receipt).includes("set a timer for 10 minutes"),
-    false
-  );
+  assert.equal(JSON.stringify(result.receipt).includes("set a timer for 10 minutes"), false);
+  assert.equal(result.receipt.decision.confirmation, "not-required");
+  assert.equal(result.confirmationToken, null);
   assert.equal(verifyDecisionReceipt(result.receipt), true);
 });
 
 test("uses the least expensive sufficient strategy regardless of input order", async () => {
-  const executions = [];
-  let cloudCalls = 0;
-  const cloud = createDelegateStrategy(
-    {
-      id: "cloud-generalist",
-      kind: "cloud-llm",
-      execution: "cloud",
-      network: true,
-      estimatedCloudTokens: 120,
-      estimatedEnergy: "provider-managed"
-    },
-    async () => {
-      cloudCalls += 1;
-      return {
-        capabilityId: "device.timer.set",
-        confidence: 0.99,
-        arguments: { durationSeconds: 600 }
-      };
-    }
-  );
-
+  const { strategy: cloud, calls } = cloudSpy({
+    capabilityId: "device.timer.set",
+    confidence: 0.99,
+    arguments: { durationSeconds: 600 }
+  });
   const arbiter = createInferenceArbiter({
-    capabilities: [timerCapability(executions)],
+    capabilities: [timerCapability()],
     strategies: [cloud, timerGrammar()]
   });
 
-  const result = await arbiter.run(
-    { input: "set a timer for 10 minutes" },
-    { mode: "execute" }
-  );
+  const result = await arbiter.run({ input: "set a timer for 10 minutes" }, { mode: "execute" });
 
   assert.equal(result.decision.strategyId, "timer-grammar");
-  assert.equal(cloudCalls, 0);
+  assert.equal(calls.length, 0);
 });
 
-test("blocks cloud escalation for a local-only request", async () => {
+test("decide mode never executes", async () => {
   const executions = [];
-  let cloudCalls = 0;
-  const cloud = createDelegateStrategy(
-    {
-      id: "cloud-generalist",
-      kind: "cloud-llm",
-      execution: "cloud",
-      network: true,
-      estimatedCloudTokens: 80
-    },
-    async () => {
-      cloudCalls += 1;
-      return null;
-    }
-  );
-
   const arbiter = createInferenceArbiter({
     capabilities: [timerCapability(executions)],
-    strategies: [timerGrammar(), cloud]
+    strategies: [timerGrammar()]
   });
 
-  const result = await arbiter.run({
-    input: "please remind me when ten minutes have passed",
-    privacy: "local-only"
+  const result = await arbiter.run({ input: "set a timer for 3 minutes" });
+
+  assert.equal(result.outcome, "selected");
+  assert.equal(result.execution, null);
+  assert.deepEqual(executions, []);
+});
+
+test("a low-confidence candidate falls through to the next tier", async () => {
+  const { strategy: local } = localModelSpy({
+    capabilityId: "device.timer.set",
+    confidence: 0.5,
+    arguments: { durationSeconds: 60 }
+  });
+  const { strategy: cloud } = cloudSpy({
+    capabilityId: "device.timer.set",
+    confidence: 0.9,
+    arguments: { durationSeconds: 60 }
+  });
+  const arbiter = createInferenceArbiter({
+    capabilities: [timerCapability()],
+    strategies: [local, cloud]
   });
 
-  assert.equal(result.outcome, "policy-blocked");
-  assert.equal(cloudCalls, 0);
+  const result = await arbiter.run({ input: "a minute please" });
+
+  assert.equal(result.decision.strategyId, "cloud");
   assert.deepEqual(result.trace, [
-    { strategyId: "timer-grammar", status: "abstained" },
-    {
-      strategyId: "cloud-generalist",
-      status: "skipped",
-      reason: "local-only-request"
-    }
+    { strategyId: "local-model", status: "rejected", reason: "confidence-below-threshold" },
+    { strategyId: "cloud", status: "selected" }
   ]);
 });
 
-test("requires confirmation for external effects", async () => {
-  let sent = false;
-  const strategy = createRegexStrategy({
-    id: "message-grammar",
-    rules: [
-      {
-        capabilityId: "message.send",
-        pattern: /^send message$/i
-      }
-    ]
+test("rejects an unknown capability and continues", async () => {
+  const { strategy: local } = localModelSpy({ capabilityId: "no.such.thing", confidence: 1 });
+  const arbiter = createInferenceArbiter({
+    capabilities: [timerCapability()],
+    strategies: [local]
   });
+
+  const result = await arbiter.run({ input: "do the thing" });
+
+  assert.equal(result.outcome, "unresolved");
+  assert.deepEqual(result.trace, [
+    { strategyId: "local-model", status: "rejected", reason: "unknown-capability" }
+  ]);
+});
+
+for (const confidence of [Number.NaN, Infinity, -0.1, 1.5, "1", undefined]) {
+  test(`rejects confidence ${String(confidence)} instead of selecting or crashing`, async () => {
+    const executions = [];
+    const { strategy: local } = localModelSpy({
+      capabilityId: "device.timer.set",
+      confidence,
+      arguments: { durationSeconds: 60 }
+    });
+    const arbiter = createInferenceArbiter({
+      capabilities: [timerCapability(executions)],
+      strategies: [local]
+    });
+
+    const result = await arbiter.run({ input: "a minute" }, { mode: "execute" });
+
+    assert.equal(result.outcome, "unresolved");
+    assert.equal(result.trace[0].reason, "invalid-confidence");
+    assert.deepEqual(executions, []);
+  });
+}
+
+for (const [label, arguments_] of [
+  ["undefined value", { durationSeconds: undefined }],
+  ["NaN value", { durationSeconds: Number.NaN }],
+  ["Date instance", { at: new Date(0) }],
+  ["array", [1, 2]],
+  ["string", "600"]
+]) {
+  test(`rejects non-JSON arguments (${label}) before anything executes`, async () => {
+    const executions = [];
+    const { strategy: local } = localModelSpy({
+      capabilityId: "device.timer.set",
+      confidence: 1,
+      arguments: arguments_
+    });
+    const arbiter = createInferenceArbiter({
+      capabilities: [timerCapability(executions)],
+      strategies: [local]
+    });
+
+    const result = await arbiter.run({ input: "a minute" }, { mode: "execute" });
+
+    assert.equal(result.outcome, "unresolved");
+    assert.deepEqual(result.trace, [
+      { strategyId: "local-model", status: "rejected", reason: "invalid-arguments" }
+    ]);
+    assert.deepEqual(executions, []);
+  });
+}
+
+test("validateArguments must return exactly true", async () => {
+  const executions = [];
+  const results = [];
+  for (const validateArguments of [
+    () => false,
+    () => undefined,
+    () => 1,
+    () => {
+      throw new Error("bad");
+    },
+    (args) => Number.isInteger(args.durationSeconds) && args.durationSeconds > 0
+  ]) {
+    const { strategy: cloud } = cloudSpy({
+      capabilityId: "device.timer.set",
+      confidence: 0.95,
+      arguments: { durationSeconds: 30 }
+    });
+    const arbiter = createInferenceArbiter({
+      capabilities: [{ ...timerCapability(executions), validateArguments }],
+      strategies: [cloud]
+    });
+    results.push((await arbiter.run({ input: "x" }, { mode: "execute" })).outcome);
+  }
+
+  assert.deepEqual(results, ["unresolved", "unresolved", "unresolved", "unresolved", "selected"]);
+  assert.equal(executions.length, 1);
+});
+
+test("the capability receives frozen arguments identical to the receipt digest input", async () => {
+  let received;
   const arbiter = createInferenceArbiter({
     capabilities: [
       {
-        id: "message.send",
-        effect: "external-communication",
-        confirmation: "risk-based",
-        execute() {
-          sent = true;
+        ...timerCapability(),
+        execute(arguments_) {
+          received = arguments_;
+          assert.throws(() => {
+            arguments_.durationSeconds = 1;
+          }, TypeError);
+          return null;
         }
       }
     ],
-    strategies: [strategy]
+    strategies: [timerGrammar()]
   });
 
-  const result = await arbiter.run(
-    { input: "send message" },
-    { mode: "execute" }
-  );
+  const result = await arbiter.run({ input: "set a timer for 2 minutes" }, { mode: "execute" });
 
-  assert.equal(result.outcome, "confirmation-required");
-  assert.equal(result.execution, null);
-  assert.equal(sent, false);
+  assert.equal(Object.isFrozen(received), true);
+  assert.equal(received.durationSeconds, 120);
+  assert.equal(result.decision.arguments, received);
 });
 
-test("detects receipt tampering and validates a receipt chain", async () => {
+test("a failing capability throws CapabilityExecutionError carrying the receipt", async () => {
+  const arbiter = createInferenceArbiter({
+    capabilities: [
+      {
+        ...timerCapability(),
+        execute() {
+          throw new Error("clock unavailable");
+        }
+      }
+    ],
+    strategies: [timerGrammar()]
+  });
+
+  await assert.rejects(
+    arbiter.run({ input: "set a timer for 2 minutes" }, { mode: "execute" }),
+    (error) => {
+      assert.ok(error instanceof CapabilityExecutionError);
+      assert.equal(error.cause.message, "clock unavailable");
+      assert.equal(error.receipt.outcome, "selected");
+      assert.equal(verifyDecisionReceipt(error.receipt), true);
+      return true;
+    }
+  );
+});
+
+test("a throwing strategy is recorded as failed, reported to the hook, and kept out of receipts", async () => {
+  const reported = [];
+  const failing = createDelegateStrategy(
+    { id: "local-model", kind: "local-small-model", execution: "on-device" },
+    async ({ request }) => {
+      throw new Error(`could not parse ${request.input}`);
+    }
+  );
+  const arbiter = createInferenceArbiter({
+    capabilities: [timerCapability()],
+    strategies: [failing],
+    onStrategyError: (error, info) => {
+      reported.push([error.message, info]);
+      throw new Error("a broken hook must not change routing");
+    }
+  });
+
+  const result = await arbiter.run({ input: "secret words" });
+
+  assert.equal(result.outcome, "unresolved");
+  assert.deepEqual(result.trace, [
+    { strategyId: "local-model", status: "failed", reason: "strategy-failed" }
+  ]);
+  assert.deepEqual(reported, [
+    ["could not parse secret words", { strategyId: "local-model", kind: "local-small-model" }]
+  ]);
+  assert.equal(JSON.stringify(result.receipt).includes("secret words"), false);
+});
+
+test("a hung strategy times out, is aborted, and the next tier runs", async () => {
+  let aborted = false;
+  const hung = createDelegateStrategy(
+    { id: "local-model", kind: "local-small-model", execution: "on-device", timeoutMs: 20 },
+    ({ signal }) =>
+      new Promise(() => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+        });
+      })
+  );
+  const { strategy: cloud } = cloudSpy({
+    capabilityId: "device.timer.set",
+    confidence: 0.9,
+    arguments: { durationSeconds: 60 }
+  });
+  const arbiter = createInferenceArbiter({
+    capabilities: [timerCapability()],
+    strategies: [hung, cloud],
+    strategyTimeoutMs: 10_000
+  });
+
+  const result = await arbiter.run({ input: "a minute" });
+
+  assert.equal(aborted, true);
+  assert.equal(result.decision.strategyId, "cloud");
+  assert.deepEqual(result.trace[0], {
+    strategyId: "local-model",
+    status: "failed",
+    reason: "strategy-timeout"
+  });
+});
+
+test("strategies receive capability metadata without functions", async () => {
+  const { strategy: local, calls } = localModelSpy(null);
+  const arbiter = createInferenceArbiter({
+    capabilities: [{ ...timerCapability(), validateArguments: () => true }],
+    strategies: [local]
+  });
+
+  await arbiter.run({ input: "anything" });
+
+  const [capability] = calls[0].capabilities;
+  assert.equal(capability.id, "device.timer.set");
+  assert.equal("execute" in capability, false);
+  assert.equal("validateArguments" in capability, false);
+  assert.ok(calls[0].signal instanceof AbortSignal);
+});
+
+test("a regex rule without extract omits optional groups that did not match", async () => {
+  const { createRegexStrategy } = await import("../src/index.js");
   const executions = [];
   const arbiter = createInferenceArbiter({
     capabilities: [timerCapability(executions)],
-    strategies: [timerGrammar()],
-    clock: fixedClock,
-    idFactory: fixedId
+    strategies: [
+      createRegexStrategy({
+        id: "grammar",
+        rules: [
+          {
+            capabilityId: "device.timer.set",
+            pattern: /^timer (?<minutes>\d+)(?: label (?<label>\w+))?$/
+          }
+        ]
+      })
+    ]
   });
 
-  const first = await arbiter.run({ input: "set a timer for 1 minute" });
-  const second = await arbiter.run(
-    { input: "set a timer for 2 minutes" },
-    { previousReceiptDigest: first.receipt.receiptDigest }
-  );
+  const result = await arbiter.run({ input: "timer 5" }, { mode: "execute" });
 
-  assert.equal(verifyReceiptChain([first.receipt, second.receipt]), true);
-
-  const tampered = structuredClone(second.receipt);
-  tampered.decision.confidence = 0.1;
-  assert.equal(verifyDecisionReceipt(tampered), false);
-  assert.equal(verifyReceiptChain([first.receipt, tampered]), false);
+  assert.equal(result.outcome, "selected");
+  assert.deepEqual(executions, [{ minutes: "5" }]);
 });
