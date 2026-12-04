@@ -2,13 +2,16 @@
 // Run with `npm run typecheck`. Nothing here executes.
 
 import {
+  calibrate,
   CapabilityExecutionError,
   createDelegateStrategy,
   createInferenceArbiter,
   createRegexStrategy,
+  summarizeReceipts,
   verifyReceiptChain,
   type ArbitrationResult,
   type Capability,
+  type DecisionReceipt,
   type Effect
 } from "../index.js";
 
@@ -91,3 +94,25 @@ createDelegateStrategy(
   { id: "l", kind: "local-small-model", execution: "cloud" },
   async () => null
 );
+
+async function measurement(receipts: DecisionReceipt[]): Promise<void> {
+  const report = await calibrate(
+    [
+      { request: { input: "set a timer for 1 minute" }, expected: { capabilityId: "device.timer.set" } },
+      { request: { input: "hello" }, expected: null }
+    ],
+    [grammar, cloud],
+    { capabilities: [timer], targetPrecision: 0.99, thresholds: [0.9, 0.95] }
+  );
+  const first = report.strategies[0];
+  const threshold: number | null = first?.recommendedThreshold ?? null;
+  void threshold;
+
+  const summary = summarizeReceipts(receipts, { strategies: [grammar, cloud], baselineCloudTokens: 400 });
+  const share: number | null = summary.resolvedOnDevice.share;
+  void [share, summary.disclosure?.avoidedCloudTokens, summary.resolvedBy["cloud-llm"]];
+
+  // @ts-expect-error expected is required; use null for "no capability"
+  await calibrate([{ request: { input: "x" } }], [grammar]);
+}
+void measurement;

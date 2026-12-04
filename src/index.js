@@ -5,7 +5,9 @@ export {
   createInferenceArbiter,
   InferenceArbiter
 } from "./arbiter.js";
+export { calibrate } from "./calibration.js";
 export { canonicalize, sha256 } from "./canonical.js";
+export { summarizeReceipts } from "./metrics.js";
 export { normalizePolicy } from "./policy.js";
 export {
   canonicalReceipt,

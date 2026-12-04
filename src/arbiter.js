@@ -27,14 +27,14 @@ export class CapabilityExecutionError extends Error {
   }
 }
 
-class StrategyTimeoutError extends Error {
+export class StrategyTimeoutError extends Error {
   constructor(strategyId, timeoutMs) {
     super(`Strategy ${strategyId} did not resolve within ${timeoutMs} ms.`);
     this.name = "StrategyTimeoutError";
   }
 }
 
-function validateRequest(request) {
+export function validateRequest(request) {
   if (!request || typeof request.input !== "string" || request.input.trim() === "") {
     throw new TypeError("A request requires a non-empty string input.");
   }
@@ -97,7 +97,7 @@ function estimatedCost(strategy) {
  * what is hashed into the receipt and what the capability receives, so a
  * capability cannot change the arguments after they are recorded.
  */
-function freezeArguments(arguments_) {
+export function freezeArguments(arguments_) {
   const value = arguments_ ?? {};
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("Candidate arguments must be an object.");
@@ -105,7 +105,7 @@ function freezeArguments(arguments_) {
   return deepFreeze(JSON.parse(canonicalize(value)));
 }
 
-async function resolveStrategy(strategy, input, timeoutMs) {
+export async function resolveStrategy(strategy, input, timeoutMs) {
   const controller = new AbortController();
   const call = Promise.resolve().then(() =>
     strategy.resolve({ ...input, signal: controller.signal })
