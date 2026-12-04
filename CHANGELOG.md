@@ -1,11 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+First version published to npm. No code changes since 0.2.0.
 
 - Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`),
   replacing the previous evaluation-only terms. `COPYRIGHT.md`, `NOTICE.md`,
   the README and `package.json` are updated to match.
-- The README links to the original concept release and its attestation.
+- Published to npm as `local-first-inference-arbiter` from GitHub Actions with
+  provenance (`.github/workflows/publish.yml`, run when a release is
+  published). `package.json` gains repository, homepage, bugs, keywords and
+  author fields, and is no longer private.
+- The README links to the original concept release and its attestation, and
+  explains how to install the package and check its provenance.
 
 ## 0.2.0
 

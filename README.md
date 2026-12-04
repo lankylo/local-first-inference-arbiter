@@ -41,9 +41,25 @@ off-device disclosure.
 - Hash-chained decision receipts that omit raw requests and raw arguments.
 - Repository provenance and a GitHub artifact-attestation workflow.
 
-## Run it
+## Install
 
-Node.js 20.11 or newer is required. There are no dependencies to install.
+Node.js 20.11 or newer is required. The package has no runtime dependencies.
+
+```bash
+npm install local-first-inference-arbiter
+```
+
+Each version is published from GitHub Actions with npm provenance, which links
+the package on npm to the commit and workflow that built it. Check it after
+installing with:
+
+```bash
+npm audit signatures
+```
+
+## Run the checks
+
+From a clone of the repository:
 
 ```bash
 npm test

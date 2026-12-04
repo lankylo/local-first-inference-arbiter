@@ -1,10 +1,31 @@
 {
   "name": "local-first-inference-arbiter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A local-first control plane that selects the least costly sufficient execution path before escalating to an LLM.",
+  "keywords": [
+    "llm",
+    "on-device",
+    "local-first",
+    "inference",
+    "routing",
+    "privacy",
+    "intent"
+  ],
   "type": "module",
-  "private": true,
   "license": "Apache-2.0",
+  "author": "Lorenzo le Ray",
+  "homepage": "https://github.com/lankylo/local-first-inference-arbiter#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lankylo/local-first-inference-arbiter.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lankylo/local-first-inference-arbiter/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "engines": {
     "node": ">=20.11.0"
   },
@@ -23,6 +44,7 @@
     "PROVENANCE.json",
     "NOTICE.md",
     "COPYRIGHT.md",
+    "CHANGELOG.md",
     "LICENSE",
     "NOTICE"
   ],
