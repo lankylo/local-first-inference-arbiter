@@ -274,7 +274,7 @@ const [classifier] = report.strategies;
 console.log("intent-classifier calibration:");
 for (const point of classifier.curve) {
   console.log(
-    `  threshold ${point.threshold.toFixed(3)}: answered ${point.answered}/${report.examples}, ` +
+    `  threshold ${point.threshold.toPrecision(6)}: answered ${point.answered}/${report.examples}, ` +
       `precision ${point.precision === null ? "n/a" : point.precision.toFixed(2)}, ` +
       `lower bound ${point.precisionLowerBound === null ? "n/a" : point.precisionLowerBound.toFixed(2)}`
   );
