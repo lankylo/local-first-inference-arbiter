@@ -132,9 +132,35 @@ export async function resolveStrategy(strategy, input, timeoutMs) {
   }
 }
 
+/**
+ * Validate the head an arbiter resumes its receipt chain from: the last
+ * stored receipt, or a { sequence, receiptDigest } pair saved from
+ * `receiptChainHead`.
+ */
+function normalizeChainHead(head) {
+  if (head === undefined || head === null) {
+    return null;
+  }
+  if (
+    typeof head !== "object" ||
+    !Number.isSafeInteger(head.sequence) ||
+    head.sequence < 1 ||
+    typeof head.receiptDigest !== "string" ||
+    !head.receiptDigest.startsWith("sha256:")
+  ) {
+    throw new TypeError(
+      "receiptChain.head must have a positive integer sequence and a sha256: receiptDigest."
+    );
+  }
+  return Object.freeze({ sequence: head.sequence, receiptDigest: head.receiptDigest });
+}
+
 export class InferenceArbiter {
   #pendingConfirmations = new Map();
   #digestKey;
+  // { sequence, receiptDigest } of the last receipt, when receiptChain is on.
+  #chainHead = null;
+  #chained = false;
 
   constructor({
     capabilities,
@@ -145,7 +171,8 @@ export class InferenceArbiter {
     digestKey,
     strategyTimeoutMs,
     onStrategyError,
-    classifyData
+    classifyData,
+    receiptChain
   } = {}) {
     if (!Array.isArray(capabilities) || capabilities.length === 0) {
       throw new TypeError("At least one capability is required.");
@@ -198,6 +225,23 @@ export class InferenceArbiter {
     this.onStrategyError = onStrategyError;
     this.classifyData = classifyData;
     this.#digestKey = digestKey;
+
+    if (receiptChain !== undefined && receiptChain !== false) {
+      this.#chained = true;
+      if (receiptChain !== true) {
+        this.#chainHead = normalizeChainHead(receiptChain?.head);
+      }
+    }
+  }
+
+  /**
+   * The sequence number and digest of the last receipt this arbiter issued,
+   * or of the head it resumed from. Null when receiptChain is off or no
+   * receipt exists yet. Store it apart from the receipts and pass it to
+   * verifyReceiptChain as `head` to detect receipts deleted from the end.
+   */
+  get receiptChainHead() {
+    return this.#chainHead;
   }
 
   async run(request, options = {}) {
@@ -216,6 +260,13 @@ export class InferenceArbiter {
       throw new TypeError(
         "context.confirmed is no longer supported. Pass the confirmationToken from a " +
           "'confirmation-required' result as options.confirmationToken."
+      );
+    }
+
+    if (this.#chained && options.previousReceiptDigest !== undefined) {
+      throw new TypeError(
+        "options.previousReceiptDigest cannot be used with receiptChain; the arbiter links " +
+          "receipts itself."
       );
     }
 
@@ -502,7 +553,10 @@ export class InferenceArbiter {
     confirmation,
     previousReceiptDigest
   }) {
-    return createDecisionReceipt({
+    // Receipt creation is synchronous, so concurrent runs still get distinct,
+    // consecutive sequence numbers in the order their receipts were made.
+    const head = this.#chainHead;
+    const receipt = createDecisionReceipt({
       request,
       detectedDataClasses: classification.detected,
       dataClassification: classification.status,
@@ -510,11 +564,21 @@ export class InferenceArbiter {
       decision,
       trace,
       confirmation,
-      previousReceiptDigest: previousReceiptDigest ?? null,
+      previousReceiptDigest: this.#chained
+        ? (head?.receiptDigest ?? null)
+        : (previousReceiptDigest ?? null),
+      sequence: this.#chained ? (head ? head.sequence + 1 : 1) : null,
       timestamp: this.clock(),
       digestKey: this.#digestKey,
       ...(this.idFactory ? { eventId: this.idFactory() } : {})
     });
+    if (this.#chained) {
+      this.#chainHead = Object.freeze({
+        sequence: receipt.sequence,
+        receiptDigest: receipt.receiptDigest
+      });
+    }
+    return receipt;
   }
 
   #result({ outcome, decision, execution, trace, receipt, confirmationToken }) {

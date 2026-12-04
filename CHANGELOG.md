@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `receiptChain` arbiter option. The arbiter links its own receipts and numbers
+  them 1, 2, 3, … in a new `sequence` field; `{ head }` resumes a chain after a
+  restart. `arbiter.receiptChainHead` returns the last sequence and digest.
+- `verifyReceiptChain` rejects gaps, reordering and mixed numbered and
+  unnumbered receipts, accepts `previousSequence` for segments, and accepts a
+  separately kept `head` to detect receipts deleted from the end.
+
+### Changed
+
+- Receipt `schemaVersion` is `"1.3"` and every receipt has `sequence` (`null`
+  unless `receiptChain` is on). Older receipts still verify.
+- `RunOptions.previousReceiptDigest` throws when `receiptChain` is on.
+
 ## 0.4.0
 
 Threshold calibration, route metrics, on-device data-class detection, and a

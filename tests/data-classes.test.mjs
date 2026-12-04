@@ -62,7 +62,7 @@ test("a detected data class blocks cloud and networked routes", async () => {
     },
     { dataClasses: ["health"], detectedDataClasses: ["health"], dataClassification: "completed" }
   );
-  assert.equal(result.receipt.schemaVersion, "1.2");
+  assert.equal(result.receipt.schemaVersion, "1.3");
   assert.equal(verifyDecisionReceipt(result.receipt), true);
 });
 

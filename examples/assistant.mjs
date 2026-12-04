@@ -178,17 +178,15 @@ const arbiter = createInferenceArbiter({
   capabilities,
   strategies,
   policy: { allowNetwork: true, maxCloudTokens: 1000 },
-  strategyTimeoutMs: 2000
+  strategyTimeoutMs: 2000,
+  // Number and link every receipt. After a restart, pass { head: lastReceipt }.
+  receiptChain: true
 });
 
 const receipts = [];
 
 async function run(request, options = {}) {
-  const result = await arbiter.run(request, {
-    mode: "execute",
-    previousReceiptDigest: receipts.at(-1)?.receiptDigest ?? null,
-    ...options
-  });
+  const result = await arbiter.run(request, { mode: "execute", ...options });
   receipts.push(result.receipt);
 
   const route = result.trace
@@ -237,8 +235,15 @@ assert.equal(outbox.length, 1);
 
 // --- Receipts ----------------------------------------------------------------
 
-assert.equal(verifyReceiptChain(receipts), true);
-console.log(`receipt chain of ${receipts.length} verified\n`);
+// The head is kept apart from the log (in production, in tamper-resistant
+// storage). Without it, deleting the newest receipts would go unnoticed.
+const head = arbiter.receiptChainHead;
+assert.equal(verifyReceiptChain(receipts, { head }), true);
+assert.equal(verifyReceiptChain(receipts.slice(0, -1), { head }), false);
+console.log(
+  `receipt chain of ${receipts.length} verified against head #${head.sequence}; ` +
+    "with the last receipt deleted it fails\n"
+);
 
 const summary = summarizeReceipts(receipts, { strategies, baselineCloudTokens: 350 });
 console.log("route summary:");

@@ -75,7 +75,7 @@ test("unkeyed digests are plain SHA-256 and guessable for short inputs", async (
   const { receipt } = await arbiter().run({ input: "set a timer for 1 minute" });
   const guess = createHash("sha256").update("set a timer for 1 minute").digest("hex");
 
-  assert.equal(receipt.schemaVersion, "1.2");
+  assert.equal(receipt.schemaVersion, "1.3");
   assert.equal(receipt.request.inputDigest, `sha256:${guess}`);
 });
 

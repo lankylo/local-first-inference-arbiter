@@ -68,6 +68,15 @@ async function usage(): Promise<void> {
     );
   }
   verifyReceiptChain([first.receipt], { previousReceiptDigest: null });
+  const chained = createInferenceArbiter({
+    capabilities: [timer],
+    strategies: [grammar],
+    receiptChain: { head: first.receipt.sequence === null ? null : { sequence: first.receipt.sequence, receiptDigest: first.receipt.receiptDigest } }
+  });
+  const head = chained.receiptChainHead;
+  if (head) {
+    verifyReceiptChain([first.receipt], { head, previousSequence: head.sequence - 1 });
+  }
   const status: "not-configured" | "completed" | "failed" = first.receipt.request.dataClassification;
   void [status, first.receipt.request.detectedDataClasses.length];
 

@@ -266,7 +266,7 @@ Every result includes a receipt with:
 - whether confirmation was not required, required, or given;
 - the declared and detected data classes (labels such as `health`, never
   content), and whether `classifyData` ran, was not configured, or failed;
-- an optional link to the previous receipt; and
+- an optional link to the previous receipt and sequence number; and
 - a digest covering the complete receipt body.
 
 Short requests such as "set a timer for 1 minute" can be recovered from a plain
@@ -276,6 +276,36 @@ arbiter to make request and argument digests HMAC-SHA-256 instead.
 `verifyReceiptChain(receipts)` checks a chain from its first receipt. To check
 a later segment, pass the digest of the receipt before it:
 `verifyReceiptChain(segment, { previousReceiptDigest })`.
+
+### Numbered receipt chains
+
+With `receiptChain: true` the arbiter links receipts itself and numbers them
+1, 2, 3, … in the `sequence` field, so the caller no longer passes
+`previousReceiptDigest`. Verification then rejects gaps and reordering, and a
+chain checked from its beginning must start at 1.
+
+The hash chain alone cannot show that the newest receipts were deleted: what is
+left is still a valid, shorter chain. Keep `arbiter.receiptChainHead` (the last
+sequence number and digest) somewhere separate from the receipt log, such as
+tamper-resistant storage or a periodic timestamped anchor, and pass it as
+`head`:
+
+```js
+const arbiter = createInferenceArbiter({ capabilities, strategies, receiptChain: true });
+// ... runs ...
+const head = arbiter.receiptChainHead; // { sequence, receiptDigest }
+
+verifyReceiptChain(receipts, { head }); // false if receipts were removed from the end
+```
+
+After a restart, resume the chain with `receiptChain: { head: lastStoredReceipt }`
+(or the saved head), and the next receipt continues the numbering. To verify a
+numbered segment, pass `previousReceiptDigest` and `previousSequence` from the
+receipt before it.
+
+The head is only as trustworthy as where it is kept. On a device that an
+attacker fully controls, a production design should hold the counter in
+hardware and sign the head (see [THREAT_MODEL.md](THREAT_MODEL.md)).
 
 Receipts prove internal consistency and support tamper detection. They do not
 prove that a device honestly executed the declared code. Production deployments

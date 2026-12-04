@@ -155,7 +155,7 @@ export type ConfirmationState = "not-required" | "required" | "confirmed";
 export type DataClassificationStatus = "not-configured" | "completed" | "failed";
 
 export interface DecisionReceipt {
-  schemaVersion: "1.2";
+  schemaVersion: "1.3";
   eventId: string;
   timestamp: string;
   request: {
@@ -181,7 +181,15 @@ export interface DecisionReceipt {
     confirmation: ConfirmationState;
   };
   routeTrace: RouteTraceEntry[];
+  /** 1, 2, 3, … when the arbiter has `receiptChain` on; otherwise null. */
+  sequence: number | null;
   previousReceiptDigest: string | null;
+  receiptDigest: string;
+}
+
+/** The last receipt of a numbered chain, kept apart from the receipt log. */
+export interface ReceiptChainHead {
+  sequence: number;
   receiptDigest: string;
 }
 
@@ -229,11 +237,19 @@ export interface ArbiterOptions {
     context: ArbitrationContext;
     signal: AbortSignal;
   }) => string[] | Promise<string[]>;
+  /**
+   * Number and link every receipt this arbiter issues. `true` starts a new
+   * chain at sequence 1; `{ head }` resumes after the last stored receipt (or a
+   * saved `receiptChainHead`). `RunOptions.previousReceiptDigest` is then
+   * rejected, because the arbiter links receipts itself.
+   */
+  receiptChain?: boolean | { head?: ReceiptChainHead | null };
 }
 
 export interface RunOptions {
   mode?: "decide" | "execute";
   context?: ArbitrationContext;
+  /** Links receipts by hand. Not allowed when the arbiter has `receiptChain` on. */
   previousReceiptDigest?: string | null;
   /** Only honoured in "execute" mode. Consumed whether or not it matches. */
   confirmationToken?: string;
@@ -241,6 +257,8 @@ export interface RunOptions {
 
 export class InferenceArbiter {
   constructor(options: ArbiterOptions);
+  /** The last receipt issued (or resumed from), or null without receiptChain or before the first. */
+  readonly receiptChainHead: Readonly<ReceiptChainHead> | null;
   run<Result = unknown>(
     request: ArbitrationRequest,
     options?: RunOptions
@@ -286,11 +304,20 @@ export function createDecisionReceipt(input: {
   confirmation?: ConfirmationState;
   detectedDataClasses?: string[];
   dataClassification?: DataClassificationStatus;
+  /** A positive integer, or null for an unnumbered receipt. */
+  sequence?: number | null;
 }): DecisionReceipt;
 export function verifyDecisionReceipt(receipt: DecisionReceipt): boolean;
 export function verifyReceiptChain(
   receipts: DecisionReceipt[],
-  options?: { previousReceiptDigest?: string | null }
+  options?: {
+    /** Digest of the receipt before a segment. */
+    previousReceiptDigest?: string | null;
+    /** Sequence of the receipt before a numbered segment. */
+    previousSequence?: number;
+    /** The expected last receipt; detects receipts deleted from the end. */
+    head?: { receiptDigest: string; sequence?: number };
+  }
 ): boolean;
 export function canonicalReceipt(receipt: DecisionReceipt): string;
 
