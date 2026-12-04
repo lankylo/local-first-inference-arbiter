@@ -73,6 +73,14 @@ Or run every check:
 npm run verify
 ```
 
+`npm run example` runs [`examples/timer.mjs`](examples/timer.mjs) and the worked
+example in [`examples/assistant.mjs`](examples/assistant.mjs). The worked example
+has a timer grammar, a small naive Bayes intent classifier, and a mocked cloud
+model. It shows a request falling through the tiers, a `local-only` request
+kept off the network, a message approved with a confirmation token, a verified
+receipt chain, route metrics, and threshold calibration. It checks its own
+results, so CI fails if any of that behaviour changes.
+
 `npm run typecheck` checks `index.d.ts` against `tests/types-check.ts`. It
 downloads TypeScript through `npx` and runs in CI.
 
