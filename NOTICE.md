@@ -24,5 +24,5 @@ This package is conceptual software. It does not:
 
 ## Rights
 
-Copyright © 2026 Lorenzo le Ray. All rights reserved. See
-[COPYRIGHT.md](COPYRIGHT.md) for the permitted-use notice.
+Copyright © 2026 Lorenzo le Ray. Licensed under the Apache License, Version 2.0;
+see [LICENSE](LICENSE), [NOTICE](NOTICE), and [COPYRIGHT.md](COPYRIGHT.md).

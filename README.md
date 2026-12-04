@@ -241,10 +241,21 @@ OpenAI, or any device or model provider.
 - Provenance date: 29 July 2026
 - Project UUID: `c2c09b18-964c-4cbc-af36-10fe664afb33`
 
+The original July 2026 source archive, its checksum, and its GitHub attestation
+are attached to the
+[`v0.1.0-original-concept`](https://github.com/lankylo/local-first-inference-arbiter/releases/tag/v0.1.0-original-concept)
+release. Verify it with:
+
+```bash
+gh attestation verify local-first-inference-arbiter-a5787e90837e.zip \
+  -R lankylo/local-first-inference-arbiter
+```
+
 See [PROVENANCE.json](PROVENANCE.json), [GITHUB_SETUP.md](GITHUB_SETUP.md),
 [NOTICE.md](NOTICE.md), and [COPYRIGHT.md](COPYRIGHT.md).
 
-## Repository use
+## Licence
 
-No open-source licence is granted. The permitted use is stated in
-[COPYRIGHT.md](COPYRIGHT.md).
+Licensed under the [Apache License, Version 2.0](LICENSE). Redistributions must
+keep the copyright notice and the attribution in [NOTICE](NOTICE). See
+[COPYRIGHT.md](COPYRIGHT.md) for details.

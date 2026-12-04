@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`),
+  replacing the previous evaluation-only terms. `COPYRIGHT.md`, `NOTICE.md`,
+  the README and `package.json` are updated to match.
+- The README links to the original concept release and its attestation.
+
 ## 0.2.0
 
 Policy and confirmation now fail closed. Several changes are breaking.
