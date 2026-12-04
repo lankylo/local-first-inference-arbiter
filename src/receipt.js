@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { canonicalize, deepFreeze, sha256 } from "./canonical.js";
 
-export const RECEIPT_SCHEMA_VERSION = "1.1";
+export const RECEIPT_SCHEMA_VERSION = "1.2";
 
 const MIN_DIGEST_KEY_BYTES = 32;
 
@@ -68,9 +68,14 @@ export function createDecisionReceipt({
   timestamp = new Date().toISOString(),
   eventId = randomUUID(),
   digestKey,
-  confirmation
+  confirmation,
+  detectedDataClasses = [],
+  dataClassification = "not-configured"
 }) {
   assertDigestKey(digestKey);
+
+  // Class names are policy labels such as "health", never request content.
+  const dataClasses = [...new Set(request.dataClasses ?? [])].sort();
 
   const body = {
     schemaVersion: RECEIPT_SCHEMA_VERSION,
@@ -80,7 +85,10 @@ export function createDecisionReceipt({
       inputDigest: digestValue(request.input, digestKey),
       inputStored: false,
       modality: request.modality ?? "text",
-      privacy: request.privacy ?? "standard"
+      privacy: request.privacy ?? "standard",
+      dataClasses,
+      detectedDataClasses: [...new Set(detectedDataClasses)].sort(),
+      dataClassification
     },
     outcome,
     decision: decisionView(decision, digestKey, confirmation),

@@ -102,6 +102,10 @@ hardware-backed key and bind that key to the trusted application build.
 Strategy failures do not automatically remove privacy constraints or jump to an
 otherwise forbidden cloud route.
 
+An optional `classifyData` hook runs on the device before routing and can only
+add data classes. If it fails, every route that could disclose the request is
+skipped with reason `data-classification-failed`.
+
 The decision receipt is created before a capability executes. If execution
 throws, `CapabilityExecutionError` carries that receipt, so a side effect is
 never left without a record of the decision behind it.
