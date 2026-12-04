@@ -47,7 +47,10 @@ A stronger design should:
 1. sign each receipt digest with a hardware-backed device key;
 2. bind the key to an approved application measurement;
 3. enforce route network access outside the strategy process;
-4. include a monotonic counter to prevent deletion or reordering;
+4. include a monotonic counter to prevent deletion or reordering (the
+   reference numbers receipts with `receiptChain` and checks them against a
+   separately kept head; a production design should hold that counter in
+   hardware so it survives a compromised host);
 5. anchor periodic chain heads to an independent timestamp service; and
 6. separate execution success evidence from routing-decision evidence.
 
