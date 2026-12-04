@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+No code changes. Published from GitHub Actions through npm trusted publishing
+(OIDC) instead of a long-lived npm token, which the workflow no longer uses.
+
 ## 0.3.0
 
 First version published to npm. No code changes since 0.2.0.
