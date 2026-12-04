@@ -4,7 +4,7 @@
   "description": "A local-first control plane that selects the least costly sufficient execution path before escalating to an LLM.",
   "type": "module",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=20.11.0"
   },
@@ -22,7 +22,9 @@
     "ARCHITECTURE.md",
     "PROVENANCE.json",
     "NOTICE.md",
-    "COPYRIGHT.md"
+    "COPYRIGHT.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "test": "node --test",

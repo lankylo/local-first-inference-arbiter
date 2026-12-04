@@ -97,9 +97,9 @@ internal consistency of routing records, not authorship of the repository.
 
 ## 7. Rights
 
-No open-source licence is included. Public visibility permits inspection under
-GitHub's terms but does not grant a general copyright licence. See
-[COPYRIGHT.md](COPYRIGHT.md).
+The repository was first published without an open-source licence. Since
+4 December 2026 it is licensed under the Apache License, Version 2.0; see
+[LICENSE](LICENSE), [NOTICE](NOTICE), and [COPYRIGHT.md](COPYRIGHT.md).
 
-This package records provenance and permitted use; it is not a substitute for
-legal advice or formal registration.
+This package records provenance and licensing; it is not a substitute for legal
+advice or formal registration.
