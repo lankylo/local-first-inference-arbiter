@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `calibrate(examples, strategies, options)` measures each strategy's coverage
+  and precision at each confidence threshold on labelled examples, and
+  recommends the lowest threshold whose 95% Wilson lower bound on precision
+  meets `targetPrecision` (default 0.95). It applies the policy, so examples a
+  strategy may not see, such as `local-only` requests and cloud strategies, are
+  never sent to it.
+- `summarizeReceipts(receipts, options)` reports outcomes, the tier that
+  resolved each run, per-route counts and, given the strategies, how many runs
+  reached a cloud or networked route and the cloud tokens avoided.
+
 ## 0.3.1
 
 No code changes. Published from GitHub Actions through npm trusted publishing

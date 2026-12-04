@@ -264,3 +264,105 @@ export function verifyReceiptChain(
   options?: { previousReceiptDigest?: string | null }
 ): boolean;
 export function canonicalReceipt(receipt: DecisionReceipt): string;
+
+export interface CalibrationExample {
+  request: ArbitrationRequest;
+  /**
+   * The capability (and optionally the exact arguments) that should handle
+   * the request, or null when no capability should.
+   */
+  expected: { capabilityId: string; arguments?: JsonObject } | null;
+}
+
+export interface CalibrateOptions {
+  /** Supplies the current thresholds and decides which examples each strategy may see. */
+  policy?: Policy;
+  /**
+   * Passed to strategies as capability metadata. When given, candidates for an
+   * unknown capability, or with arguments its validateArguments refuses, are
+   * rejected as the arbiter would reject them.
+   */
+  capabilities?: Array<Pick<Capability<any, any>, "id" | "description" | "effect" | "confirmation" | "validateArguments">>;
+  /** Minimum precision the recommended threshold must show at 95% confidence. Defaults to 0.95. */
+  targetPrecision?: number;
+  /** Thresholds to evaluate. Defaults to every observed confidence plus the current threshold. */
+  thresholds?: number[];
+  context?: ArbitrationContext;
+  timeoutMs?: number;
+  onStrategyError?: (error: unknown, strategy: { strategyId: string; kind: StrategyKind }) => void;
+}
+
+export interface CalibrationPoint {
+  threshold: number;
+  /** Examples the strategy would have taken at this threshold. */
+  answered: number;
+  correct: number;
+  incorrect: number;
+  /** answered / all examples. */
+  coverage: number;
+  /** correct / answered, or null when nothing was answered. */
+  precision: number | null;
+  /** Lower end of the 95% Wilson interval for precision, or null when nothing was answered. */
+  precisionLowerBound: number | null;
+}
+
+export interface StrategyCalibration {
+  strategyId: string;
+  kind: StrategyKind;
+  /** Valid candidates, before any threshold. */
+  answered: number;
+  abstained: number;
+  rejected: number;
+  failed: number;
+  /** Examples the policy would not send to this strategy. */
+  skipped: number;
+  currentThreshold: number;
+  current: CalibrationPoint;
+  recommendedThreshold: number | null;
+  recommended: CalibrationPoint | null;
+  curve: CalibrationPoint[];
+}
+
+export interface CalibrationReport {
+  examples: number;
+  targetPrecision: number;
+  strategies: StrategyCalibration[];
+}
+
+export function calibrate(
+  examples: CalibrationExample[],
+  strategies: Strategy[],
+  options?: CalibrateOptions
+): Promise<CalibrationReport>;
+
+export interface ReceiptSummary {
+  /** One receipt per arbiter.run call. */
+  receipts: number;
+  outcomes: Record<Outcome, number> & Record<string, number>;
+  /** Receipts with outcome "selected", by the kind of strategy that resolved them. */
+  resolvedBy: Record<StrategyKind, number>;
+  resolvedOnDevice: { count: number; share: number | null };
+  routes: Record<string, Record<RouteStatus, number>>;
+  /** Present only when options.strategies is given. */
+  disclosure: null | {
+    /** Receipts where a cloud or networked strategy ran. */
+    offDeviceRequests: number;
+    offDeviceShare: number | null;
+    /** Receipts where a cloud strategy ran. */
+    cloudRequests: number;
+    /** Sum of declared estimates for every cloud strategy that ran. */
+    estimatedCloudTokens: number;
+    /** baselineCloudTokens for each receipt that never reached the cloud, or null without a baseline. */
+    avoidedCloudTokens: number | null;
+  };
+}
+
+export function summarizeReceipts(
+  receipts: DecisionReceipt[],
+  options?: {
+    /** The strategies the arbiter used, to tell which routes ran off-device. */
+    strategies?: Strategy[];
+    /** Estimated cloud tokens per request if every request went to the cloud. */
+    baselineCloudTokens?: number;
+  }
+): ReceiptSummary;

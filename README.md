@@ -238,12 +238,88 @@ prove that a device honestly executed the declared code. Production deployments
 should sign receipts with a hardware-backed device key or remote attestation
 identity when that stronger claim is required.
 
+## Calibrating thresholds
+
+The default thresholds (0.99 deterministic, 0.92 conventional ML, 0.88 local
+model, 0.82 cloud) are starting points, not measurements. `calibrate` runs your
+strategies over labelled examples and reports, for each strategy, how many
+examples it would take and how many it would get right at each threshold:
+
+```js
+import { calibrate } from "local-first-inference-arbiter";
+
+const report = await calibrate(
+  [
+    {
+      request: { input: "set a timer for 10 minutes" },
+      expected: { capabilityId: "device.timer.set", arguments: { durationSeconds: 600 } }
+    },
+    // null: no capability should handle this request.
+    { request: { input: "what's the meaning of life" }, expected: null }
+    // ...
+  ],
+  [timerGrammar, intentClassifier, localModel],
+  { capabilities, policy, targetPrecision: 0.95 }
+);
+
+for (const strategy of report.strategies) {
+  console.log(strategy.strategyId, strategy.current, strategy.recommendedThreshold);
+}
+```
+
+Each point on a strategy's `curve` gives `coverage` (the share of all examples
+it would take), `precision` (the share of those it got right), and
+`precisionLowerBound`, the lower end of a 95% Wilson interval. The recommended
+threshold is the lowest one whose lower bound meets `targetPrecision`, so a
+small sample cannot produce a confident recommendation: with every answer
+correct, a 0.95 target needs at least 73 answered examples. When there is not
+enough evidence, `recommendedThreshold` is `null`.
+
+A candidate counts as correct when it names the expected capability and, if
+`expected.arguments` is given, the same arguments. Candidates the arbiter would
+reject (invalid confidence, unknown capability, invalid arguments) never count
+as answers. Calibration applies the policy as the arbiter does: an example a
+strategy may not see, such as a `local-only` request and a cloud strategy, is
+counted as `skipped` and never sent to it. Strategies run one example at a
+time.
+
+Each strategy is measured on every example. In the arbiter a strategy only sees
+requests that cheaper strategies did not take, so confirm thresholds against
+real traffic with `summarizeReceipts`.
+
+## Measuring routes
+
+`summarizeReceipts` turns stored receipts into the numbers behind the core
+guarantee: which tier resolved each request and how many requests reached the
+cloud.
+
+```js
+import { summarizeReceipts, verifyReceiptChain } from "local-first-inference-arbiter";
+
+if (verifyReceiptChain(receipts)) {
+  const summary = summarizeReceipts(receipts, {
+    strategies: [timerGrammar, intentClassifier, localModel, cloudModel],
+    baselineCloudTokens: 400
+  });
+  // summary.resolvedOnDevice.share: share of runs resolved without the cloud
+  // summary.disclosure.offDeviceRequests: runs where a cloud or networked route ran
+  // summary.disclosure.avoidedCloudTokens: 400 for every run that never reached the cloud
+}
+```
+
+Without `strategies` the summary still reports outcomes, the tier that
+resolved each request, and per-route counts; `disclosure` is then `null`.
+Receipts record only strategy ids, so a receipt that names a strategy missing
+from `strategies` throws rather than being counted as on-device. Counts are per
+receipt, that is per `arbiter.run` call: a request that needed confirmation has
+two receipts.
+
 ## Safety boundary
 
 The arbiter assumes that registered capabilities and strategy adapters are
 trusted code. It does not sandbox them. It also does not treat model confidence
 as calibrated automatically; thresholds must be evaluated against
-deployment-specific data.
+deployment-specific data (see [Calibrating thresholds](#calibrating-thresholds)).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the control flow and
 [THREAT_MODEL.md](THREAT_MODEL.md) for explicit non-claims.
