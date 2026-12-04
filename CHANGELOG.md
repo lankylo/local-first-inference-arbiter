@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Threshold calibration, route metrics, on-device data-class detection, and a
+worked example. Receipts move to schema 1.2.
 
 ### Added
 
