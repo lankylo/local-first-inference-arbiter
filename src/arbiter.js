@@ -144,7 +144,8 @@ export class InferenceArbiter {
     idFactory,
     digestKey,
     strategyTimeoutMs,
-    onStrategyError
+    onStrategyError,
+    classifyData
   } = {}) {
     if (!Array.isArray(capabilities) || capabilities.length === 0) {
       throw new TypeError("At least one capability is required.");
@@ -185,6 +186,9 @@ export class InferenceArbiter {
     if (onStrategyError !== undefined && typeof onStrategyError !== "function") {
       throw new TypeError("onStrategyError must be a function.");
     }
+    if (classifyData !== undefined && typeof classifyData !== "function") {
+      throw new TypeError("classifyData must be a function.");
+    }
     assertDigestKey(digestKey);
 
     this.policy = normalizePolicy(policy);
@@ -192,6 +196,7 @@ export class InferenceArbiter {
     this.idFactory = idFactory;
     this.strategyTimeoutMs = strategyTimeoutMs;
     this.onStrategyError = onStrategyError;
+    this.classifyData = classifyData;
     this.#digestKey = digestKey;
   }
 
@@ -223,6 +228,13 @@ export class InferenceArbiter {
         ? this.#takePendingConfirmation(options.confirmationToken)
         : null;
 
+    // Detected data classes are added before routing and never removed.
+    const classification = await this.#classifyRequest(request, context);
+    const routedRequest = Object.freeze({
+      ...request,
+      dataClasses: Object.freeze([...classification.dataClasses])
+    });
+
     const trace = [];
     const capabilityMetadata = [...this.capabilities.values()].map(
       ({ id, description, effect, confirmation }) => ({
@@ -234,7 +246,15 @@ export class InferenceArbiter {
     );
 
     for (const { metadata: strategy, implementation } of this.strategies) {
-      const eligibility = evaluateStrategy(this.policy, strategy, request);
+      let eligibility = evaluateStrategy(this.policy, strategy, routedRequest);
+      if (
+        eligibility.allowed &&
+        classification.status === "failed" &&
+        (strategy.execution !== "on-device" || strategy.network)
+      ) {
+        // Fail closed: without a classification, nothing may leave the device.
+        eligibility = { allowed: false, reason: "data-classification-failed" };
+      }
       if (!eligibility.allowed) {
         trace.push({
           strategyId: strategy.id,
@@ -248,7 +268,7 @@ export class InferenceArbiter {
       try {
         candidate = await resolveStrategy(
           implementation,
-          { request, context, capabilities: capabilityMetadata },
+          { request: routedRequest, context, capabilities: capabilityMetadata },
           strategy.timeoutMs ?? this.strategyTimeoutMs
         );
       } catch (error) {
@@ -350,7 +370,8 @@ export class InferenceArbiter {
 
       // Record the decision before anything happens in the world.
       const receipt = this.#receipt({
-        request,
+        request: routedRequest,
+        classification,
         outcome,
         decision,
         trace,
@@ -385,7 +406,8 @@ export class InferenceArbiter {
       execution: null,
       trace,
       receipt: this.#receipt({
-        request,
+        request: routedRequest,
+        classification,
         outcome,
         decision: null,
         trace,
@@ -393,6 +415,42 @@ export class InferenceArbiter {
       }),
       confirmationToken: null
     });
+  }
+
+  /**
+   * Run the optional on-device data classifier. Its result is added to the
+   * declared data classes and can never remove one. If it fails, times out,
+   * or returns anything but an array of strings, the status is "failed" and
+   * every route that could disclose the request is skipped.
+   */
+  async #classifyRequest(request, context) {
+    const declared = [...new Set(request.dataClasses ?? [])];
+    if (!this.classifyData) {
+      return { status: "not-configured", dataClasses: declared, detected: [] };
+    }
+
+    let detected;
+    try {
+      const classify = this.classifyData;
+      detected = await resolveStrategy(
+        { id: "classifyData", resolve: (input) => classify(input) },
+        { request, context },
+        this.strategyTimeoutMs
+      );
+      if (!Array.isArray(detected) || detected.some((item) => typeof item !== "string")) {
+        throw new TypeError("classifyData must return an array of strings.");
+      }
+    } catch (error) {
+      this.#reportStrategyError(error, { id: "classifyData", kind: "data-classifier" });
+      return { status: "failed", dataClasses: declared, detected: [] };
+    }
+
+    const added = [...new Set(detected)].filter((item) => !declared.includes(item));
+    return {
+      status: "completed",
+      dataClasses: [...declared, ...added],
+      detected: added
+    };
   }
 
   #reportStrategyError(error, strategy) {
@@ -435,9 +493,19 @@ export class InferenceArbiter {
     }
   }
 
-  #receipt({ request, outcome, decision, trace, confirmation, previousReceiptDigest }) {
+  #receipt({
+    request,
+    classification,
+    outcome,
+    decision,
+    trace,
+    confirmation,
+    previousReceiptDigest
+  }) {
     return createDecisionReceipt({
       request,
+      detectedDataClasses: classification.detected,
+      dataClassification: classification.status,
       outcome,
       decision,
       trace,

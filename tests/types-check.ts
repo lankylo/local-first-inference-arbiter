@@ -54,7 +54,9 @@ const arbiter = createInferenceArbiter({
   policy: { allowNetwork: true, autoApprovedEffects: ["read-only"], confirmationTtlMs: 60_000 },
   digestKey: "a-digest-key-that-is-at-least-32-bytes-long",
   strategyTimeoutMs: 2_000,
-  onStrategyError: (_error, { strategyId, kind }) => void [strategyId, kind]
+  onStrategyError: (_error, { strategyId, kind }) => void [strategyId, kind],
+  classifyData: async ({ request, signal }) =>
+    signal.aborted || !request.input.includes("pulse") ? [] : ["health"]
 });
 
 async function usage(): Promise<void> {
@@ -66,6 +68,8 @@ async function usage(): Promise<void> {
     );
   }
   verifyReceiptChain([first.receipt], { previousReceiptDigest: null });
+  const status: "not-configured" | "completed" | "failed" = first.receipt.request.dataClassification;
+  void [status, first.receipt.request.detectedDataClasses.length];
 
   try {
     await arbiter.run({ input: "x" }, { mode: "execute" });

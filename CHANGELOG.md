@@ -17,6 +17,18 @@
   naive Bayes classifier and a mocked cloud model) covering fall-through,
   `local-only` blocking, confirmation tokens, receipts, route metrics and
   calibration. `npm run example` and CI run it.
+- `classifyData`, an optional on-device data classifier that runs before
+  routing. It can add data classes but never remove them, and if it fails,
+  every route that could disclose the request is skipped
+  (`data-classification-failed`).
+
+### Changed
+
+- Receipt `schemaVersion` is `"1.2"`. `request` now records `dataClasses`
+  (declared and detected, sorted), `detectedDataClasses`, and
+  `dataClassification` (`not-configured`, `completed` or `failed`).
+- Strategies receive a frozen copy of the request whose `dataClasses` include
+  any detected classes.
 
 ## 0.3.1
 

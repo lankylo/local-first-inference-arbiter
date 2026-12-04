@@ -13,8 +13,8 @@ The reference is designed to preserve:
 
 ## Trusted boundary
 
-The host application, capability implementations, and strategy adapters are
-trusted. A malicious adapter can misreport whether it used a network or model.
+The host application, capability implementations, strategy adapters, and the
+optional `classifyData` hook are trusted. A malicious adapter can misreport whether it used a network or model.
 A production implementation must enforce networking and model access at the
 operating-system or process boundary rather than trusting metadata alone.
 

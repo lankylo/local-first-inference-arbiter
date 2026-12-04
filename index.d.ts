@@ -147,8 +147,15 @@ export interface RouteTraceEntry {
 
 export type ConfirmationState = "not-required" | "required" | "confirmed";
 
+/**
+ * "failed" means `classifyData` threw, timed out, or returned something other
+ * than an array of strings; every route that could disclose the request is then
+ * skipped.
+ */
+export type DataClassificationStatus = "not-configured" | "completed" | "failed";
+
 export interface DecisionReceipt {
-  schemaVersion: "1.1";
+  schemaVersion: "1.2";
   eventId: string;
   timestamp: string;
   request: {
@@ -157,6 +164,11 @@ export interface DecisionReceipt {
     inputStored: false;
     modality: string;
     privacy: string;
+    /** Declared and detected data classes, sorted. Labels only, never content. */
+    dataClasses: string[];
+    /** Classes added by `classifyData` that the request did not declare. */
+    detectedDataClasses: string[];
+    dataClassification: DataClassificationStatus;
   };
   outcome: string;
   decision: null | {
@@ -200,8 +212,23 @@ export interface ArbiterOptions {
   digestKey?: string | Uint8Array;
   /** Default timeout for every strategy; a strategy's own timeoutMs wins. */
   strategyTimeoutMs?: number;
-  /** Receives strategy errors, which are kept out of receipts. Errors it throws are ignored. */
-  onStrategyError?: (error: unknown, strategy: { strategyId: string; kind: StrategyKind }) => void;
+  /** Receives strategy and classifyData errors, which are kept out of receipts. Errors it throws are ignored. */
+  onStrategyError?: (
+    error: unknown,
+    strategy: { strategyId: string; kind: StrategyKind | "data-classifier" }
+  ) => void;
+  /**
+   * Optional on-device data classifier, run before routing. Its classes are
+   * added to the request's declared `dataClasses` and can never remove one.
+   * It must be local, trusted code. If it fails, times out (`strategyTimeoutMs`)
+   * or returns anything but an array of strings, every route that could
+   * disclose the request is skipped.
+   */
+  classifyData?: (input: {
+    request: ArbitrationRequest;
+    context: ArbitrationContext;
+    signal: AbortSignal;
+  }) => string[] | Promise<string[]>;
 }
 
 export interface RunOptions {
@@ -257,6 +284,8 @@ export function createDecisionReceipt(input: {
   eventId?: string;
   digestKey?: string | Uint8Array;
   confirmation?: ConfirmationState;
+  detectedDataClasses?: string[];
+  dataClassification?: DataClassificationStatus;
 }): DecisionReceipt;
 export function verifyDecisionReceipt(receipt: DecisionReceipt): boolean;
 export function verifyReceiptChain(

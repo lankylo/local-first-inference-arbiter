@@ -183,6 +183,40 @@ timed-out route is recorded as `failed` with reason `strategy-timeout`. Pass
   the cloud **or** declares `network: true`, including on-device strategies.
 - `allowNetwork: false` blocks the same set of routes.
 
+## Detecting data classes
+
+Declared `dataClasses` only protect a request if the caller remembers to set
+them. Pass `classifyData` to tag requests on the device before routing:
+
+```js
+const arbiter = createInferenceArbiter({
+  capabilities,
+  strategies,
+  classifyData: ({ request }) =>
+    /\b(heart rate|blood pressure|diagnos\w*|prescription)\b/i.test(request.input)
+      ? ["health"]
+      : []
+});
+```
+
+- It runs before any strategy, receives `{ request, context, signal }`, and
+  returns an array of class names. Those classes are added to the request's
+  declared `dataClasses`; a classifier can never remove one.
+- Strategies see the combined list, and `cloudDeniedDataClasses` (default
+  `health`, `biometric`, `credential`) blocks cloud and networked routes as
+  usual.
+- It fails closed. If it throws, times out (`strategyTimeoutMs`), or returns
+  anything but an array of strings, every route that runs in the cloud or uses
+  the network is skipped with reason `data-classification-failed`; offline
+  on-device routes still run. The error goes to `onStrategyError` with
+  `strategyId: "classifyData"` and `kind: "data-classifier"`.
+- Like strategies and capabilities, it is trusted code and must itself run on
+  the device. A keyword list is a floor, not a guarantee: callers should still
+  declare the classes they know about.
+
+`calibrate` does not run `classifyData`; declare `dataClasses` on calibration
+examples that need them.
+
 ## Confirmation
 
 Confirmation is decided per capability:
@@ -230,6 +264,8 @@ Every result includes a receipt with:
 - the selected strategy, capability, confidence, and declared cost;
 - skipped, rejected, and abstaining routes;
 - whether confirmation was not required, required, or given;
+- the declared and detected data classes (labels such as `health`, never
+  content), and whether `classifyData` ran, was not configured, or failed;
 - an optional link to the previous receipt; and
 - a digest covering the complete receipt body.
 
