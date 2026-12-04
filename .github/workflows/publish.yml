@@ -3,10 +3,9 @@ name: Publish to npm
 # Runs when a GitHub release is published. The release tag must equal
 # "v" + the version in package.json (for example v0.3.0).
 #
-# Authentication: the first publish of a new package needs an npm token in the
-# NPM_TOKEN repository secret. After that, configure this workflow as the
-# package's trusted publisher on npmjs.com and delete the secret; npm then
-# authenticates through GitHub's OIDC token and no long-lived secret is needed.
+# Authentication: npm trusted publishing. This workflow is registered as the
+# package's trusted publisher on npmjs.com, so npm signs in with GitHub's
+# short-lived OIDC token. No npm token or repository secret is used.
 on:
   release:
     types: [published]
@@ -48,6 +47,3 @@ jobs:
 
       - name: Publish with provenance
         run: npm publish --access public --provenance
-        env:
-          # Empty once the secret is deleted; npm then uses trusted publishing.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

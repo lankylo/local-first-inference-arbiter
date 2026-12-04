@@ -1,6 +1,6 @@
 {
   "name": "local-first-inference-arbiter",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A local-first control plane that selects the least costly sufficient execution path before escalating to an LLM.",
   "keywords": [
     "llm",
