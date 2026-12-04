@@ -13,6 +13,10 @@
 - `summarizeReceipts(receipts, options)` reports outcomes, the tier that
   resolved each run, per-route counts and, given the strategies, how many runs
   reached a cloud or networked route and the cloud tokens avoided.
+- `examples/assistant.mjs`, a worked example with three tiers (a grammar, a
+  naive Bayes classifier and a mocked cloud model) covering fall-through,
+  `local-only` blocking, confirmation tokens, receipts, route metrics and
+  calibration. `npm run example` and CI run it.
 
 ## 0.3.1
 

@@ -50,7 +50,7 @@
   ],
   "scripts": {
     "test": "node --test",
-    "example": "node examples/timer.mjs",
+    "example": "node examples/timer.mjs && node examples/assistant.mjs",
     "provenance:verify": "node scripts/verify-provenance.mjs",
     "typecheck": "npx --yes --package typescript@5.6.3 tsc -p tsconfig.json",
     "verify": "npm run provenance:verify && npm test && npm run example"
