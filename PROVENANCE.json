@@ -7,13 +7,13 @@
     "provenance_date": "2026-07-29"
   },
   "origin": {
-    "creator": "Lorenzo le Ray",
-    "location": "Johannesburg, South Africa",
+    "creator": "lankylo",
+    "creator_details": "withheld; committed to by commitment.master_digest",
     "identity_number_stored": false
   },
   "commitment": {
     "algorithm": "SHA-256",
-    "canonical_input": "Local-First Inference Arbiter|c2c09b18-964c-4cbc-af36-10fe664afb33|Lorenzo le Ray|Johannesburg, South Africa|2026-07-29",
+    "canonical_input_format": "project name|project UUID|creator|creator location|provenance date",
     "master_digest": "56e97ae5b8d564ae18ca2fb90d06d6ddc7eb7423dbfe982f4a20fc7835b126f5"
   },
   "markers": [
