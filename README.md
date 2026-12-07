@@ -388,6 +388,80 @@ from `strategies` throws rather than being counted as on-device. Counts are per
 receipt, that is per `arbiter.run` call: a request that needed confirmation has
 two receipts.
 
+## Related work
+
+Each part of the arbiter has precedents. What it adds is the combination for
+on-device assistants:
+- tiers ordered by where they run;
+- policy checked before a tier sees the request, not after;
+- a receipt for every decision.
+
+**Cascades and routers.** Viola and Jones's face detector
+([CVPR 2001](https://doi.org/10.1109/CVPR.2001.990517)) made the cascade a
+standard pattern: cheap classifiers reject most inputs early, so expensive ones
+rarely run. Several systems apply the same idea to language models:
+- [FrugalGPT](https://arxiv.org/abs/2305.05176) (Chen, Zaharia and Zou; TMLR
+  2024) queries cheaper LLMs first and stops when a learned scorer trusts the
+  answer.
+- [RouteLLM](https://arxiv.org/abs/2406.18665) (Ong et al.; ICLR 2025) trains
+  routers that send each query to a weak or a strong model.
+- [Hybrid LLM](https://arxiv.org/abs/2404.14618) (Ding et al.; ICLR 2024) does
+  the same, framed as edge versus cloud.
+- [RouterBench](https://arxiv.org/abs/2403.12031) (Hu et al., 2024) benchmarks
+  routers like these.
+
+These systems trade cost against quality among language models. The arbiter
+differs in three ways:
+- it starts below them, with deterministic code and conventional classifiers;
+- it uses a fixed order rather than a learned router;
+- privacy is a precondition: a route the policy forbids never sees the request,
+  however well it might answer.
+
+**On-device first, cloud when needed.** Android runs
+[Gemini Nano](https://developer.android.com/ai/gemini-nano) in the AICore system
+service, and the same documentation describes hybrid inference that falls back
+to Gemini in the cloud. Apple's
+[Private Cloud Compute](https://security.apple.com/blog/private-cloud-compute/)
+(2024) makes the cloud tier itself verifiable: devices send data only to nodes
+that can attest they run publicly listed software. The arbiter is
+platform-neutral and provides neither guarantee. It decides whether a request
+needs a model at all, and records why.
+
+**Calibration and abstention.** Guo et al.
+([ICML 2017](https://proceedings.mlr.press/v70/guo17a.html)) showed that modern
+neural networks are often poorly calibrated, which is why the default
+thresholds are only starting points. Selective classification (Geifman and
+El-Yaniv,
+[NeurIPS 2017](https://proceedings.neurips.cc/paper_files/paper/2017/hash/4a8423d5e91fda00bb7e46540e2b0cf1-Abstract.html))
+abstains so as to hold a target risk with high probability. `calibrate` applies
+a simpler form of that idea: it uses the Wilson score interval (Wilson,
+[JASA 1927](https://doi.org/10.1080/01621459.1927.10502953)) to require evidence
+of precision before it recommends a threshold.
+
+**Confirming consequential actions.** The
+[Model Context Protocol tools specification](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)
+recommends that a human can always deny a tool call, and that clients confirm
+sensitive operations and log tool use. Confirmation tokens enforce the first
+two for one capability and its exact arguments; receipts are the log.
+
+**Tamper-evident logs.**
+- Schneier and Kelsey
+  ([ACM TISSEC 1999](https://doi.org/10.1145/317087.317089)) designed audit logs
+  whose entries, once written before a compromise, cannot be read, changed or
+  deleted without detection.
+- Crosby and Wallach
+  ([USENIX Security 2009](https://www.usenix.org/conference/usenixsecurity09/technical-sessions/presentation/efficient-data-structures-tamper-evident))
+  replace hash chains, which take linear time to audit, with a Merkle "history
+  tree" that gives logarithmic proofs.
+- Certificate Transparency
+  ([RFC 6962](https://www.rfc-editor.org/rfc/rfc6962), now superseded by
+  [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162)) runs public, append-only
+  Merkle logs.
+
+Receipts use the simplest of these designs, a numbered hash chain, which suits
+a single device's log. A deployment that audits many devices or needs short
+proofs should anchor chain heads in a Merkle log of that kind.
+
 ## Safety boundary
 
 The arbiter assumes that registered capabilities and strategy adapters are
