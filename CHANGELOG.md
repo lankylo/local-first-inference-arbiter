@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+Numbered receipt chains, a related-work section, and the creator credited by
+GitHub handle. Receipts move to schema 1.3.
 
 ### Added
 
