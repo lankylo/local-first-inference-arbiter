@@ -400,9 +400,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the control flow and
 
 ## Independence and provenance
 
-This is an independent concept created by Lorenzo le Ray in Johannesburg,
-South Africa. It is not affiliated with or endorsed by Google, Apple, Samsung,
-OpenAI, or any device or model provider.
+This is an independent concept created by
+[lankylo](https://github.com/lankylo). It is not affiliated with or endorsed by
+Google, Apple, Samsung, OpenAI, or any device or model provider.
 
 - Provenance date: 29 July 2026
 - Project UUID: `c2c09b18-964c-4cbc-af36-10fe664afb33`

@@ -1,9 +1,9 @@
 # Copyright and licence
 
-Copyright © 2026 Lorenzo le Ray.
+Copyright © 2026 lankylo (https://github.com/lankylo).
 
-Local-First Inference Arbiter was created by Lorenzo le Ray in Johannesburg,
-South Africa, and first published on 29 July 2026.
+Local-First Inference Arbiter was created by lankylo and first published on
+29 July 2026.
 
 ## Licence
 
@@ -29,4 +29,7 @@ date are recorded independently of it:
 - the GitHub artifact attestation for the July 2026 source archive, attached to
   the `v0.1.0-original-concept` release and logged in the public Sigstore
   transparency log on 29 July 2026; and
-- [PROVENANCE.json](PROVENANCE.json) and the origin markers it describes.
+- [PROVENANCE.json](PROVENANCE.json) and the origin markers it describes. Its
+  master digest commits to the creator's name and location without publishing
+  them; the creator can prove the commitment with
+  `PROVENANCE_CREATOR=... PROVENANCE_LOCATION=... npm run provenance:verify`.

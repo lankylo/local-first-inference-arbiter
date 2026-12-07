@@ -16,6 +16,11 @@
 - Receipt `schemaVersion` is `"1.3"` and every receipt has `sequence` (`null`
   unless `receiptChain` is on). Older receipts still verify.
 - `RunOptions.previousReceiptDigest` throws when `receiptChain` is on.
+- The creator is named by GitHub handle (lankylo) in NOTICE, COPYRIGHT.md,
+  NOTICE.md, the README and `package.json`. `PROVENANCE.json` no longer stores
+  the creator's name and location in plain text; its master digest still
+  commits to them, and `npm run provenance:verify` checks them when
+  `PROVENANCE_CREATOR` and `PROVENANCE_LOCATION` are set.
 
 ## 0.4.0
 

@@ -60,8 +60,7 @@ Original concept release — 29 July 2026
 Suggested description:
 
 ```text
-Original public release of Local-First Inference Arbiter by Lorenzo le Ray,
-Johannesburg, South Africa.
+Original public release of Local-First Inference Arbiter by lankylo.
 
 Provenance date: 29 July 2026.
 Project UUID: c2c09b18-964c-4cbc-af36-10fe664afb33.
@@ -86,8 +85,11 @@ keys, authentication tokens, or recovery material.
 
 ## 6. Evidence layers
 
-`PROVENANCE.json` records the creator, date, project UUID, master commitment,
-and three derived origin markers. These markers are identifiers, not secrets.
+`PROVENANCE.json` records the creator's handle, date, project UUID, master
+commitment, and three derived origin markers. These markers are identifiers,
+not secrets. The master commitment covers the creator's name and location,
+which are not stored in the repository; set `PROVENANCE_CREATOR` and
+`PROVENANCE_LOCATION` when running `npm run provenance:verify` to check them.
 
 The signed Git history, GitHub-attested release archive, SHA-256 checksum, and
 independent timestamp provide the stronger provenance chain.

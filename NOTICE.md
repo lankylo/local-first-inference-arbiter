@@ -3,8 +3,7 @@
 ## Independent concept
 
 Local-First Inference Arbiter is an independent systems-design concept created
-by Lorenzo le Ray in Johannesburg, South Africa, with a provenance date of
-29 July 2026.
+by lankylo, with a provenance date of 29 July 2026.
 
 It explores how devices can satisfy ordinary commands through deterministic
 code and local capabilities before escalating to language models. It is not an
@@ -24,5 +23,5 @@ This package is conceptual software. It does not:
 
 ## Rights
 
-Copyright © 2026 Lorenzo le Ray. Licensed under the Apache License, Version 2.0;
+Copyright © 2026 lankylo. Licensed under the Apache License, Version 2.0;
 see [LICENSE](LICENSE), [NOTICE](NOTICE), and [COPYRIGHT.md](COPYRIGHT.md).

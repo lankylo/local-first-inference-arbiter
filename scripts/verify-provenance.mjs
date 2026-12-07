@@ -12,16 +12,30 @@ const packageJson = JSON.parse(
 );
 const source = await readFile(new URL("src/index.js", root), "utf8");
 
-const canonicalInput = [
-  provenance.project.name,
-  provenance.project.uuid,
-  provenance.origin.creator,
-  provenance.origin.location,
-  provenance.project.provenance_date
-].join("|");
+// The creator's name and location are withheld from the repository. The
+// master digest commits to them, and the creator can prove the commitment by
+// supplying both values:
+//
+//   PROVENANCE_CREATOR="..." PROVENANCE_LOCATION="..." npm run provenance:verify
+const { PROVENANCE_CREATOR: creator, PROVENANCE_LOCATION: location } = process.env;
+if (creator !== undefined || location !== undefined) {
+  assert.ok(creator && location, "Set both PROVENANCE_CREATOR and PROVENANCE_LOCATION.");
+  const canonicalInput = [
+    provenance.project.name,
+    provenance.project.uuid,
+    creator,
+    location,
+    provenance.project.provenance_date
+  ].join("|");
+  assert.equal(
+    sha256(canonicalInput),
+    provenance.commitment.master_digest,
+    "The creator and location do not match the master commitment."
+  );
+  console.log("Creator and location match the master commitment.");
+}
 
-assert.equal(canonicalInput, provenance.commitment.canonical_input);
-assert.equal(sha256(canonicalInput), provenance.commitment.master_digest);
+assert.match(provenance.commitment.master_digest, /^[0-9a-f]{64}$/);
 
 for (const marker of provenance.markers) {
   assert.equal(
