@@ -10,6 +10,9 @@
 - `verifyReceiptChain` rejects gaps, reordering and mixed numbered and
   unnumbered receipts, accepts `previousSequence` for segments, and accepts a
   separately kept `head` to detect receipts deleted from the end.
+- A "Related work" section in the README covering cascades and LLM routers,
+  on-device-first platforms, calibration and abstention, confirmation of
+  consequential actions, and tamper-evident logs.
 
 ### Changed
 
